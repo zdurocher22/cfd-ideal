@@ -1,0 +1,205 @@
+"""
+data_structures.py
+
+Unified data container for CFD run results.
+"""
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+import json
+import numpy as np
+
+
+@dataclass
+class StatisticsSummary:
+    """Summary statistics for a single variable."""
+    min: float
+    max: float
+    mean: Optional[float] = None
+    std: Optional[float] = None
+    location_of_max: Optional[tuple] = None  # (x, y) or (x, y, z)
+    
+    def to_dict(self):
+        """Convert to serializable dict."""
+        return {
+            'min': float(self.min),
+            'max': float(self.max),
+            'mean': float(self.mean) if self.mean else None,
+            'std': float(self.std) if self.std else None,
+            'location_of_max': self.location_of_max,
+        }
+
+
+@dataclass
+class ConvergenceResults:
+    """Convergence metrics and plots."""
+    final_residual: Optional[float] = None
+    converged: bool = False
+    n_iterations: int = 0
+    cfl_final: Optional[float] = None
+    
+    # Force/moment summaries
+    forces: Dict[str, float] = field(default_factory=dict)  # {'x': val, 'y': val, 'z': val}
+    moments: Dict[str, float] = field(default_factory=dict)
+    
+    # Matplotlib figure objects
+    figures: Dict[str, Any] = field(default_factory=dict)  # {'residual': fig1, 'forces': fig2, ...}
+    
+    def to_dict(self):
+        """Convert to serializable dict (excludes figure objects)."""
+        return {
+            'final_residual': float(self.final_residual) if self.final_residual else None,
+            'converged': str(self.converged),
+            'n_iterations': self.n_iterations,
+            'cfl_final': float(self.cfl_final) if self.cfl_final else None,
+            'forces': {k: float(v) for k, v in self.forces.items()},
+            'moments': {k: float(v) for k, v in self.moments.items()},
+        }
+
+
+@dataclass
+class WallQuantitiesResults:
+    """Wall variable measurements and plots."""
+    x_coords: Optional[np.ndarray] = None
+    
+    # Per-variable statistics: {'pressure': StatisticsSummary, 'heat_flux': StatisticsSummary, ...}
+    statistics: Dict[str, StatisticsSummary] = field(default_factory=dict)
+    
+    # Matplotlib figure objects
+    figures: Dict[str, Any] = field(default_factory=dict)
+    
+    n_points: int = 0
+    
+    def to_dict(self):
+        """Convert to serializable dict."""
+        return {
+            'n_points': self.n_points,
+            'statistics': {
+                name: stats.to_dict()
+                for name, stats in self.statistics.items()
+            },
+        }
+
+
+@dataclass
+class FieldContourPlot:
+    """Single field contour plot metadata."""
+    variable: str
+    variable_index: Optional[int] = None
+    colormap: str = 'Modern'
+    image_path: Optional[Path] = None
+    
+    # Summary stats extracted from field
+    statistics: Optional[StatisticsSummary] = None
+    
+    def to_dict(self):
+        """Convert to serializable dict."""
+        return {
+            'variable': self.variable,
+            'variable_index': self.variable_index,
+            'colormap': self.colormap,
+            'image_path': str(self.image_path) if self.image_path else None,
+            'statistics': self.statistics.to_dict() if self.statistics else None,
+        }
+
+
+@dataclass
+class FieldContoursResults:
+    """Field contour plots and grid information."""
+    plots: List[FieldContourPlot] = field(default_factory=list)
+    
+    # Grid info
+    n_cells: Optional[int] = None
+    n_nodes: Optional[int] = None
+    n_dims: Optional[int] = None  # 2 or 3
+    
+    # Matplotlib figure objects (for grid visualization, etc.)
+    figures: Dict[str, Any] = field(default_factory=dict)
+    
+    def to_dict(self):
+        """Convert to serializable dict."""
+        return {
+            'plots': [p.to_dict() for p in self.plots],
+            'grid_info': {
+                'n_cells': self.n_cells,
+                'n_nodes': self.n_nodes,
+                'n_dims': self.n_dims,
+            },
+        }
+
+
+@dataclass
+class CFDRunResults:
+    """
+    Unified container for all CFD run results.
+    
+    This is the main data structure passed between report generation stages.
+    """
+    
+    # Metadata
+    run_name: str = 'CFD Run'
+    case_dir: Path = field(default_factory=Path)
+    timestamp: datetime = field(default_factory=datetime.now)
+    
+    # Grid information
+    grid_info: Dict[str, Any] = field(default_factory=dict)
+    
+    # Convergence results
+    convergence: ConvergenceResults = field(default_factory=ConvergenceResults)
+    
+    # Wall quantities
+    wall_quantities: WallQuantitiesResults = field(default_factory=WallQuantitiesResults)
+    
+    # Field contours
+    field_contours: FieldContoursResults = field(default_factory=FieldContoursResults)
+    
+    # Output paths
+    report_output_dir: Optional[Path] = None
+    
+    def to_dict(self) -> Dict:
+        """
+        Convert to serializable dict (excludes matplotlib figure objects).
+
+        Use this for stats.json export.
+        """
+        return {
+            'metadata': {
+            'run_name': self.run_name,
+            'case_dir': str(self.case_dir),
+            'timestamp': self.timestamp.isoformat(),
+        },
+        'grid_info': self.grid_info,
+        'convergence': self.convergence.to_dict(),
+        'wall_quantities': self.wall_quantities.to_dict(),
+        'field_contours': self.field_contours.to_dict(),
+        }
+    
+    def save_stats_json(self, output_path: Path):
+        """
+        Export results to JSON file for later comparison/analysis.
+        
+        Args:
+            output_path: Where to save stats.json
+        """
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        with open(output_path, 'w') as f:
+            json.dump(self.to_dict(), f, indent=2)
+        
+        print(f'Saved stats to: {output_path}')
+    
+    @classmethod
+    def load_stats_json(cls, json_path: Path) -> Dict:
+        """
+        Load stats.json from a previous run (for comparisons).
+        
+        Args:
+            json_path: Path to stats.json
+            
+        Returns:
+            Dict with deserialized stats
+        """
+        with open(json_path) as f:
+            return json.load(f)

@@ -1,0 +1,10 @@
+*
+cases/first_test_inviscid_c3/
+!.gitignore
+
+!scripts/
+!scripts/**
+
+!run_seeds/
+!run_seeds/**
+!requirements.txt

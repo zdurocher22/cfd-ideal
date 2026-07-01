@@ -1,0 +1,397 @@
+"""
+readers.py
+
+Extract and parse CFD output data (convergence, wall variables, field stats).
+"""
+
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+import re
+import numpy as np
+
+from constants import VARIABLE_METADATA
+from data_structures import StatisticsSummary, ConvergenceResults, WallQuantitiesResults
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# CONVERGENCE DATA READER
+# ══════════════════════════════════════════════════════════════════════════════
+
+class ConvergenceReader:
+    """Read convergence.dat and convergence-vars.dat files."""
+    
+    def __init__(self, case_dir: Path):
+        """
+        Initialize reader.
+        
+        Args:
+            case_dir: Directory containing convergence files
+        """
+        self.case_dir = Path(case_dir)
+        self.varfile = self.case_dir / 'convergence-vars.dat'
+        self.datafile = self.case_dir / 'convergence.dat'
+    
+    def read_varnames(self) -> List[str]:
+        """
+        Read variable names from convergence-vars.dat.
+        
+        Expected formats:
+            - 'iter = iter, residual, CFL, wallf-x, ...'
+            - 'iter, residual, CFL, wallf-x, ...'
+        
+        Returns:
+            List of variable names
+        """
+        if not self.varfile.exists():
+            raise FileNotFoundError(f'{self.varfile} not found')
+        
+        line = self.varfile.read_text().strip()
+        
+        # Handle format with '=' separator
+        if '=' in line:
+            _, rhs = line.split('=', 1)
+        else:
+            rhs = line
+        
+        # Split and clean
+        names = [n.strip() for n in rhs.split(',') if n.strip()]
+        return names
+    
+    def read_data(self) -> np.ndarray:
+        """
+        Read numeric data from convergence.dat.
+        
+        Skips empty lines and comment lines (starting with #).
+        
+        Returns:
+            np.ndarray of shape (n_timesteps, n_variables)
+        """
+        if not self.datafile.exists():
+            raise FileNotFoundError(f'{self.datafile} not found')
+        
+        rows = []
+        with open(self.datafile) as f:
+            for line in f:
+                s = line.strip()
+                
+                # Skip empty and comment lines
+                if not s or s.startswith('#'):
+                    continue
+                
+                # Parse floats
+                try:
+                    parts = [float(p) for p in s.split()]
+                    rows.append(parts)
+                except ValueError:
+                    continue
+        
+        if not rows:
+            raise ValueError(f'No numeric data found in {self.datafile}')
+        
+        return np.array(rows)
+    
+    def extract_convergence_results(self) -> ConvergenceResults:
+        """
+        Parse convergence files and extract key metrics.
+        
+        Returns:
+            ConvergenceResults object with summary stats
+        """
+        varnames = self.read_varnames()
+        data = self.read_data()
+        
+        # Create variable dict
+        variables = {
+            name: data[:, i] for i, name in enumerate(varnames[:data.shape[1]])
+        }
+        
+        results = ConvergenceResults()
+        
+        # Extract final residual
+        if 'residual' in variables:
+            res = variables['residual']
+            results.final_residual = float(res[-1])
+            # Check if converged (residual small)
+            results.converged = res[-1] < 1e-3 if res[-1] > 0 else False
+        
+        # Iteration count
+        if 'iter' in variables:
+            results.n_iterations = int(variables['iter'][-1])
+        else:
+            results.n_iterations = len(data)
+        
+        # CFL final
+        if 'CFL' in variables:
+            results.cfl_final = float(variables['CFL'][-1])
+        
+        # Extract final forces
+        for axis in ['x', 'y', 'z']:
+            key = f'wallf-{axis}'
+            if key in variables:
+                results.forces[axis] = float(variables[key][-1])
+        
+        # Extract final moments
+        for axis in ['x', 'y', 'z']:
+            key = f'wallm-{axis}'
+            if key in variables:
+                results.moments[axis] = float(variables[key][-1])
+        
+        return results
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# WALL VARIABLES READER
+# ══════════════════════════════════════════════════════════════════════════════
+
+class WallVariablesReader:
+    """Read wvars.dat (Tecplot ASCII BLOCK format)."""
+    
+    def __init__(self, wvars_path: Path):
+        """
+        Initialize reader.
+        
+        Args:
+            wvars_path: Path to wvars.dat file
+        """
+        self.wvars_path = Path(wvars_path)
+    
+    def _parse_header(self, lines: List[str]) -> Tuple:
+        """
+        Parse Tecplot ASCII header.
+        
+        Returns:
+            (varnames, n_nodes, n_elems, nodal_idx, cell_idx, hdr_end)
+        """
+        varnames = []
+        n_nodes = n_elems = 0
+        nodal_set = set()
+        cell_set = set()
+        hdr_end = 0
+        
+        for i, raw in enumerate(lines):
+            s = raw.strip()
+            su = s.upper()
+            
+            # Variable names
+            if su.startswith('VARIABLES'):
+                rhs = s.split('=', 1)[1]
+                varnames = [v.strip().strip('"').strip("'")
+                           for v in rhs.split(',') if v.strip()]
+            
+            # Node and element counts
+            if su.startswith('ZONE'):
+                m = re.search(r'\bN\s*=\s*(\d+)', s, re.IGNORECASE)
+                if m:
+                    n_nodes = int(m.group(1))
+                m = re.search(r'\bE\s*=\s*(\d+)', s, re.IGNORECASE)
+                if m:
+                    n_elems = int(m.group(1))
+            
+            # Variable locations (nodal vs cell-centered)
+            if 'VARLOCATION' in su:
+                for m in re.finditer(r'\[(\d+)(?:-(\d+))?\]\s*=\s*(\w+)',
+                                     s, re.IGNORECASE):
+                    lo = int(m.group(1)) - 1
+                    hi = (int(m.group(2)) - 1) if m.group(2) else lo
+                    dest = (nodal_set if 'NODAL' in m.group(3).upper()
+                            else cell_set)
+                    dest.update(range(lo, hi + 1))
+            
+            # End of header
+            if su.startswith('SOLUTIONTIME'):
+                hdr_end = i + 1
+                break
+        
+        # Default to all nodal if not specified
+        if not nodal_set and not cell_set:
+            nodal_set = set(range(len(varnames)))
+        
+        return (varnames, n_nodes, n_elems,
+                sorted(nodal_set), sorted(cell_set), hdr_end)
+    
+    def _read_block_data(self, lines: List[str], hdr_end: int,
+                        n_nodes: int, n_elems: int,
+                        nodal_idx: List[int], cell_idx: List[int]) -> Tuple:
+        """
+        Parse BLOCK-format data and element connectivity.
+        
+        Returns:
+            (data_arr, connectivity_array)
+        """
+        n_float = len(nodal_idx) * n_nodes + len(cell_idx) * n_elems
+        n_conn_int = n_elems * 4  # FEQUADRILATERAL
+        
+        # Flatten all tokens after header
+        tokens = ' '.join(lines[hdr_end:]).split()
+        
+        # Extract data and connectivity
+        data_arr = np.array([float(t) for t in tokens[:n_float]])
+        conn = (np.array([int(t) for t in tokens[n_float:n_float + n_conn_int]])
+               .reshape(n_elems, 4) - 1)  # Convert 1-based to 0-based
+        
+        return data_arr, conn
+    
+    def read_wall_variables(self) -> Dict[str, np.ndarray]:
+        """
+        Read wvars.dat and return dict of cell-centered variables.
+        
+        Returns:
+            {'pressure': array, 'temperature': array, ...}
+        """
+        if not self.wvars_path.exists():
+            raise FileNotFoundError(f'{self.wvars_path} not found')
+        
+        with open(self.wvars_path) as f:
+            lines = f.readlines()
+        
+        # Parse header
+        varnames, n_nodes, n_elems, nodal_idx, cell_idx, hdr_end = \
+            self._parse_header(lines)
+        
+        # Read data and connectivity
+        data_arr, conn = self._read_block_data(lines, hdr_end, n_nodes, n_elems,
+                                              nodal_idx, cell_idx)
+        
+        # Split into per-variable arrays
+        nodal_set = set(nodal_idx)
+        result = {}
+        offset = 0
+        
+        for idx in sorted(nodal_idx + cell_idx):
+            count = n_nodes if idx in nodal_set else n_elems
+            result[varnames[idx]] = data_arr[offset:offset + count]
+            offset += count
+        
+        # Compute cell-center x coordinates for sorting
+        x_cell = result['x'][conn].mean(axis=1)
+        order = np.argsort(x_cell)
+        
+        # Sort all cell-centered variables by x
+        cell_names = [varnames[i] for i in cell_idx]
+        result_sorted = {
+            name: result[name][order]
+            for name in cell_names if name in result
+        }
+        result_sorted['x_cell'] = x_cell[order]
+        
+        return result_sorted
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# FIELD DATA STATISTICS EXTRACTOR
+# ══════════════════════════════════════════════════════════════════════════════
+
+class FieldStatsExtractor:
+    """
+    Extract summary statistics from Tecplot ASCII field data WITHOUT
+    loading entire dataset into memory.
+    
+    This performs a streaming pass to compute min/max/mean for each variable.
+    """
+    
+    def __init__(self, fvs_path: Path):
+        """
+        Initialize extractor.
+        
+        Args:
+            fvs_path: Path to fvs.dat file
+        """
+        self.fvs_path = Path(fvs_path)
+    
+    def _parse_header(self, lines: List[str]) -> Tuple:
+        """
+        Parse Tecplot ASCII header to get variable names and zone info.
+        
+        Returns:
+            (varnames, n_zones, hdr_end)
+        """
+        varnames = []
+        n_zones = 0
+        hdr_end = 0
+        
+        for i, raw in enumerate(lines):
+            s = raw.strip()
+            su = s.upper()
+            
+            if su.startswith('VARIABLES'):
+                rhs = s.split('=', 1)[1]
+                varnames = [v.strip().strip('"').strip("'")
+                           for v in rhs.split(',') if v.strip()]
+            
+            if su.startswith('ZONE'):
+                n_zones += 1
+            
+            if su.startswith('SOLUTIONTIME'):
+                hdr_end = i + 1
+                break
+        
+        return varnames, n_zones, hdr_end
+    
+    def extract_field_statistics(self) -> Dict[str, StatisticsSummary]:
+        """
+        Scan through fvs.dat once, computing min/max/mean for each variable.
+        
+        Returns:
+            {'density': StatisticsSummary(...), 'temperature': StatisticsSummary(...), ...}
+        """
+        if not self.fvs_path.exists():
+            raise FileNotFoundError(f'{self.fvs_path} not found')
+        
+        with open(self.fvs_path) as f:
+            lines = f.readlines()
+        
+        varnames, _, hdr_end = self._parse_header(lines)
+        
+        if not varnames:
+            raise ValueError('No variables found in header')
+        
+        # Initialize stats for each variable
+        stats = {
+            name: {
+                'min': float('inf'),
+                'max': float('-inf'),
+                'sum': 0.0,
+                'count': 0,
+            }
+            for name in varnames
+        }
+        
+        # Stream through data section
+        tokens = ' '.join(lines[hdr_end:]).split()
+        token_idx = 0
+        
+        try:
+            for val_idx, value_str in enumerate(tokens):
+                try:
+                    value = float(value_str)
+                except ValueError:
+                    continue
+                
+                # Determine which variable this token belongs to
+                var_idx = val_idx % len(varnames)
+                varname = varnames[var_idx]
+                
+                # Update statistics
+                stats[varname]['min'] = min(stats[varname]['min'], value)
+                stats[varname]['max'] = max(stats[varname]['max'], value)
+                stats[varname]['sum'] += value
+                stats[varname]['count'] += 1
+        
+        except Exception as e:
+            print(f'Warning: error during field statistics extraction: {e}')
+        
+        # Convert to StatisticsSummary objects
+        results = {}
+        for name, stat in stats.items():
+            if stat['count'] > 0:
+                mean = stat['sum'] / stat['count']
+            else:
+                mean = None
+            
+            results[name] = StatisticsSummary(
+                min=stat['min'] if stat['min'] != float('inf') else None,
+                max=stat['max'] if stat['max'] != float('-inf') else None,
+                mean=mean,
+            )
+        
+        return results

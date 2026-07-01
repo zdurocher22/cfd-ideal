@@ -1,0 +1,23 @@
+# Example YAML configuration file for get_atmosphere.py
+# 
+# This file demonstrates the required format for providing inputs to the
+# NRLMSISE-00 atmospheric model script.
+#
+# Valid ranges:
+#   Altitude:   0 - 1000 km
+#   Latitude:   -90 to +90 degrees
+#   Longitude:  -180 to +180 degrees
+#   Time:       Any valid datetime (model accuracy varies with date)
+
+# Time in ISO 8601 format (YYYY-MM-DDTHH:MM or YYYY-MM-DDTHH:MM:SS)
+# This example: March 31, 2013 at 12:00 UTC
+time: '2013-03-31T12:00:00'
+
+# Latitude in decimal degrees (positive = North, negative = South)
+latitude: 65.0
+
+# Longitude in decimal degrees (positive = East, negative = West)
+longitude: -148.0
+
+# Altitude above sea level in kilometers
+altitude_km: 150.0
