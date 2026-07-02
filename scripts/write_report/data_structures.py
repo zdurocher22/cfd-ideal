@@ -173,6 +173,7 @@ class CFDRunResults:
             'case_dir': str(self.case_dir),
             'timestamp': self.timestamp.isoformat(),
         },
+        'grid_generation': self.grid_generation.to_dict(),
         'grid_info': self.grid_info,
         'convergence': self.convergence.to_dict(),
         'wall_quantities': self.wall_quantities.to_dict(),
@@ -206,3 +207,39 @@ class CFDRunResults:
         """
         with open(json_path) as f:
             return json.load(f)
+        
+@dataclass
+class GridGenerationDetails:
+    """Grid generation seed values and quality metrics."""
+    # Seed values (from case_seed.yaml)
+    inner_layers: Optional[int] = None
+    outer_layers: Optional[int] = None
+    flowwise_points: Optional[int] = None
+    nose_spacing: Optional[float] = None
+    shock_spacing: Optional[float] = None
+    target_yplus: Optional[float] = None
+    
+    # Quality metrics (from grid_metrics.json)
+    total_cells: Optional[int] = None
+    max_equiangle_skewness: Optional[float] = None
+    max_area_ratio: Optional[float] = None
+    max_aspect_ratio: Optional[float] = None
+    
+    def to_dict(self) -> Dict:
+        """Convert to serializable dict."""
+        return {
+            'seed_values': {
+                'inner_layers': self.inner_layers,
+                'outer_layers': self.outer_layers,
+                'flowwise_points': self.flowwise_points,
+                'nose_spacing': self.nose_spacing,
+                'shock_spacing': self.shock_spacing,
+                'target_yplus': self.target_yplus,
+            },
+            'quality_metrics': {
+                'total_cells': self.total_cells,
+                'max_equiangle_skewness': self.max_equiangle_skewness,
+                'max_area_ratio': self.max_area_ratio,
+                'max_aspect_ratio': self.max_aspect_ratio,
+            }
+        }

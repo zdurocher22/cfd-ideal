@@ -8,11 +8,97 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 import re
 import numpy as np
+import yaml
+import json
 
 from constants import VARIABLE_METADATA
 from data_structures import StatisticsSummary, ConvergenceResults, WallQuantitiesResults
 
 
+class CaseSeedReader:
+    """Read case_seed.yaml and extract grid sizing parameters."""
+    
+    def __init__(self, case_seed_path: Path):
+        """
+        Initialize reader.
+        
+        Args:
+            case_seed_path: Path to case_seed.yaml
+        """
+        self.case_seed_path = Path(case_seed_path)
+    
+    def read_grid_sizing(self) -> Dict[str, Optional[float]]:
+        """
+        Extract grid sizing values from case seed.
+        
+        Returns:
+            Dict with keys: inner_layers, outer_layers, flowwise_points,
+                           nose_spacing, shock_spacing, target_yplus
+        """
+        if not self.case_seed_path.exists():
+            print(f'  WARNING: {self.case_seed_path} not found.')
+            return {}
+        
+        try:
+            with open(self.case_seed_path, 'r') as f:
+                seed_data = yaml.safe_load(f)
+            
+            grid_sizing = seed_data.get('grid_sizing', {})
+            
+            return {
+                'inner_layers': grid_sizing.get('shock_to_body_points'),
+                'outer_layers': grid_sizing.get('shock_to_edge_points'),
+                'flowwise_points': grid_sizing.get('lengthwise_dim'),
+                'nose_spacing': grid_sizing.get('body_nose_spacing'),
+                'shock_spacing': grid_sizing.get('shock_spacing'),
+                'target_yplus': grid_sizing.get('target_yplus'),
+            }
+        
+        except Exception as e:
+            print(f'  WARNING: could not read case seed: {e}')
+            return {}
+
+
+class GridMetricsReader:
+    """Read grid_metrics.json and extract quality metrics."""
+    
+    def __init__(self, grid_metrics_path: Path):
+        """
+        Initialize reader.
+        
+        Args:
+            grid_metrics_path: Path to grid_metrics.json
+        """
+        self.grid_metrics_path = Path(grid_metrics_path)
+    
+    def read_metrics(self) -> Dict[str, Optional[float]]:
+        """
+        Extract grid quality metrics.
+        
+        Returns:
+            Dict with keys: total_cells, max_equiangle_skewness,
+                           max_area_ratio, max_aspect_ratio
+        """
+        if not self.grid_metrics_path.exists():
+            print(f'  WARNING: {self.grid_metrics_path} not found.')
+            return {}
+        
+        try:
+            with open(self.grid_metrics_path, 'r') as f:
+                metrics = yaml.safe_load(f)
+                print(metrics)            
+
+            grid_metrics = metrics.get('grid_quality_metrics', {})
+            return {
+                'total_cells': grid_metrics.get('quad_cell_count'),
+                'max_equiangle_skewness': grid_metrics.get('skew_equiangle_max'),
+                'max_area_ratio': grid_metrics.get('area_ratio_max'),
+                'max_aspect_ratio': grid_metrics.get('aspect_ratio_max'),
+            }
+        
+        except Exception as e:
+            print(f'  WARNING: could not read grid metrics: {e}')
+            return {}
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONVERGENCE DATA READER

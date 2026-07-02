@@ -24,12 +24,12 @@ from datetime import datetime
 # Import our modules
 from config import ConfigLoader
 from readers import (
-    ConvergenceReader, WallVariablesReader, FieldStatsExtractor, InputFileReader
+    ConvergenceReader, WallVariablesReader, FieldStatsExtractor, InputFileReader, CaseSeedReader, GridMetricsReader
 )
 from plot_convergence import generate_convergence_plots
 from plot_wvars import plot_wall_variables, compute_wall_statistics
 from tecplot_runner import TecplotBatchRunner
-from data_structures import CFDRunResults, FieldContourPlot, FieldContoursResults
+from data_structures import CFDRunResults, FieldContourPlot, FieldContoursResults, GridGenerationDetails  
 from notebook_builder import NotebookBuilder
 
 
@@ -81,6 +81,51 @@ def main():
             print(f'  Input file read: {input_path.name}')
     except Exception as e:
         print(f'  WARNING: could not read input file: {e}')
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # STEP 1.6: Read grid generation details
+    # ══════════════════════════════════════════════════════════════════════════
+    
+    print('Reading grid generation details...')
+    try:
+        # Read case seed
+        case_seed_path = config.resolve_file_path('case_seed_path')
+        seed_reader = CaseSeedReader(case_seed_path)
+        seed_values = seed_reader.read_grid_sizing()
+        
+        # Read grid metrics
+        grid_metrics_path = config.resolve_file_path('grid_metrics_path')
+        metrics_reader = GridMetricsReader(grid_metrics_path)
+        metrics = metrics_reader.read_metrics()
+        
+        print("\n \n")
+        print(grid_metrics_path)
+        print(metrics)
+
+        # Store in results
+        results.grid_generation = GridGenerationDetails(
+            inner_layers=seed_values.get('inner_layers'),
+            outer_layers=seed_values.get('outer_layers'),
+            flowwise_points=seed_values.get('flowwise_points'),
+            nose_spacing=seed_values.get('nose_spacing'),
+            shock_spacing=seed_values.get('shock_spacing'),
+            target_yplus=seed_values.get('target_yplus'),
+            total_cells=metrics.get('total_cells'),
+            max_equiangle_skewness=metrics.get('max_equiangle_skewness'),
+            max_area_ratio=metrics.get('max_area_ratio'),
+            max_aspect_ratio=metrics.get('max_aspect_ratio'),
+        )
+
+        print("\n \n")
+        print(results.grid_generation)
+        print("\n \n")
+
+
+        if any(seed_values.values()) or any(metrics.values()):
+            print('  Grid generation details loaded.')
+    
+    except Exception as e:
+        print(f'  WARNING: could not read grid details: {e}')
 
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 2: Read convergence data

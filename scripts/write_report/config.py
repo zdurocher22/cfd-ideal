@@ -19,6 +19,8 @@ class ConfigLoader:
         },
         'files': {
             'input_path': 'input.inp',
+            'case_seed_path': 'case_seed.yaml',
+            'grid_metrics_path': 'grid_metrics.json',
             'wvars_path': 'wvars.dat',
             'fvs_path': 'fvs.dat',
             'convergence_path': 'convergence.dat',

@@ -292,6 +292,7 @@ All source files and processed data are available in the case directory.
         section_methods = {
             'title': self.add_title_section,
             'input_file': self.add_input_file_section,
+            'grid_generation': self.add_grid_generation_section,
             'convergence': self.add_convergence_section,
             'wall_variables': self.add_wall_variables_section,
             'field_contours': self.add_field_contours_section,
@@ -320,3 +321,63 @@ All source files and processed data are available in the case directory.
             nbf.write(self.notebook, f)
         
         print(f'Report saved: {output_path}')
+
+
+    def add_grid_generation_section(self):
+        """Add grid generation details (seed values and quality metrics)."""
+        grid = self.results.grid_generation
+        
+        # Check if any data exists
+        if not any([grid.inner_layers, grid.outer_layers, grid.flowwise_points,
+                    grid.nose_spacing, grid.shock_spacing, grid.target_yplus,
+                    grid.total_cells, grid.max_equiangle_skewness,
+                    grid.max_area_ratio, grid.max_aspect_ratio]):
+            return
+        
+        self._add_markdown('## Grid Generation')
+        
+        # Seed values table
+        if any([grid.inner_layers, grid.outer_layers, grid.flowwise_points,
+                grid.nose_spacing, grid.shock_spacing, grid.target_yplus]):
+            self._add_markdown('### Mesh Seed Parameters')
+            
+            rows = []
+            if grid.inner_layers is not None:
+                rows.append(f'<tr><td>Inner Layers</td><td style="text-align:right">{grid.inner_layers}</td></tr>')
+            if grid.outer_layers is not None:
+                rows.append(f'<tr><td>Outer Layers</td><td style="text-align:right">{grid.outer_layers}</td></tr>')
+            if grid.flowwise_points is not None:
+                rows.append(f'<tr><td>Flowwise Points</td><td style="text-align:right">{grid.flowwise_points}</td></tr>')
+            if grid.nose_spacing is not None:
+                rows.append(f'<tr><td>Nose Spacing</td><td style="text-align:right">{grid.nose_spacing:.3e}</td></tr>')
+            if grid.shock_spacing is not None:
+                rows.append(f'<tr><td>Shock Spacing</td><td style="text-align:right">{grid.shock_spacing:.3e}</td></tr>')
+            if grid.target_yplus is not None:
+                rows.append(f'<tr><td>Target y+</td><td style="text-align:right">{grid.target_yplus:.3e}</td></tr>')
+            
+            if rows:
+                html_seed = '<table style="font-size:11px; line-height:1.2; border-collapse:collapse; margin:5px 0;"><tr style="background-color:#f0f0f0;"><th style="border:1px solid #ddd; padding:2px 5px; text-align:left;">Parameter</th><th style="border:1px solid #ddd; padding:2px 5px;">Value</th></tr>'
+                html_seed += ''.join(rows)
+                html_seed += '</table>'
+                self._add_markdown(html_seed)
+        
+        # Quality metrics table
+        if any([grid.total_cells, grid.max_equiangle_skewness,
+                grid.max_area_ratio, grid.max_aspect_ratio]):
+            self._add_markdown('### Grid Quality Metrics')
+            
+            rows = []
+            if grid.total_cells is not None:
+                rows.append(f'<tr><td>Total Cells</td><td style="text-align:right">{grid.total_cells:,}</td></tr>')
+            if grid.max_equiangle_skewness is not None:
+                rows.append(f'<tr><td>Max Equiangle Skewness</td><td style="text-align:right">{grid.max_equiangle_skewness:.4f}</td></tr>')
+            if grid.max_area_ratio is not None:
+                rows.append(f'<tr><td>Max Area Ratio</td><td style="text-align:right">{grid.max_area_ratio:.2f}</td></tr>')
+            if grid.max_aspect_ratio is not None:
+                rows.append(f'<tr><td>Max Aspect Ratio</td><td style="text-align:right">{grid.max_aspect_ratio:.1f}</td></tr>')
+            
+            if rows:
+                html_metrics = '<table style="font-size:11px; line-height:1.2; border-collapse:collapse; margin:5px 0;"><tr style="background-color:#f0f0f0;"><th style="border:1px solid #ddd; padding:2px 5px; text-align:left;">Metric</th><th style="border:1px solid #ddd; padding:2px 5px;">Value</th></tr>'
+                html_metrics += ''.join(rows)
+                html_metrics += '</table>'
+                self._add_markdown(html_metrics)

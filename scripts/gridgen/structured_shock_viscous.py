@@ -433,6 +433,31 @@ with pw.Application.begin("EllipticSolver", (domain2)) as solver:
      domain2.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
      solver.run(100)  
 
+
+#====================================================================
+# Extract Grid Quality Metrics
+#====================================================================
+print(domain1.getQuadrangleCellCount()+domain2.getQuadrangleCellCount())
+
+
+with pw.Examine("DomainSkewEquiangle") as exam:
+    exam.addEntity((domain1,domain2))
+    exam.examine()
+    print(exam.getMaximum())
+
+
+with pw.Examine("DomainAreaRatio") as exam:
+    exam.addEntity((domain1,domain2))
+    exam.examine()
+    print(exam.getMaximum())
+
+with pw.Examine("DomainAspectRatio") as exam:
+    exam.addEntity((domain1,domain2))
+    exam.examine()
+    print(exam.getMaximum())
+
+print(sym_con_inner.getAverageSpacing())
+
 # with pw.Application.begin("EllipticSolver", [domain1]) as solver:
 #     domain1.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
 #     solver.setActiveSubGrids(domain1, [])

@@ -50,7 +50,6 @@ class GridGenerationResult:
         with open(filepath, 'w') as f:
             json.dump(self.to_dict(), f, indent=2, default=str)
 
-
 class PointwiseGridBuilder:
     """Generate 3D Pointwise mesh for RAM-C hypersonic vehicles."""
     
@@ -82,6 +81,59 @@ class PointwiseGridBuilder:
         self.domains = {}
         self.block = None
     
+    def _save_metrics_report(self, output_dir: Path, metrics: Dict):
+        """Save grid quality metrics to YAML report"""
+        try:
+            import yaml
+            
+            report_path = Path(output_dir) / "grid_metrics.yaml"
+            
+            report = {
+                'timestamp': datetime.now().isoformat(),
+                'case_seed': {
+                    'geometry': {
+                        'total_length_m': self.seed.geometry.total_length_m,
+                        'nose_radius_m': self.seed.geometry.nose_radius_m,
+                        'cone_angle_deg': self.seed.geometry.cone_angle_deg,
+                    },
+                    'grid_sizing': {
+                        'lengthwise_dim': self.seed.grid_sizing.lengthwise_dim,
+                        'shock_to_body_points': self.seed.grid_sizing.shock_to_body_points,
+                        'shock_to_edge_points': self.seed.grid_sizing.shock_to_edge_points,
+                        'extrusion_angle_deg': self.seed.grid_sizing.extrusion_angle_deg,
+                        'push_ratio': self.seed.grid_sizing.push_ratio,
+                    },
+                    'physics': {
+                        'ivisc': self.seed.physics.ivisc,
+                    },
+                },
+                'grid_quality_metrics': {
+                    'quad_cell_count': metrics['quad_cell_count'],
+                    'skew_equiangle_max': metrics['skew_equiangle_max'],
+                    'area_ratio_max': metrics['area_ratio_max'],
+                    'aspect_ratio_max': metrics['aspect_ratio_max'],
+                    'first_cell_height_m': metrics['first_cell_height_m'],
+                },
+                'shock_scaling': {
+                    'scale_x': self.shock_scale_x,
+                    'scale_y': self.shock_scale_y,
+                    'scale_z': self.shock_scale_z,
+                }
+            }
+            
+            with open(report_path, 'w') as f:
+                yaml.dump(report, f, default_flow_style=False, sort_keys=False)
+            
+            if self.verbose:
+                print(f"  Saved metrics report: {report_path.name}")
+        
+        except ImportError:
+            if self.verbose:
+                print(f"  ⚠ PyYAML not installed, skipping metrics report")
+        except Exception as e:
+            if self.verbose:
+                print(f"  ⚠ Could not save metrics report: {e}")
+
     def generate(self) -> GridGenerationResult:
         """Execute full grid generation pipeline"""
         try:
@@ -99,6 +151,10 @@ class PointwiseGridBuilder:
             self._setup_mesh_spacing()
             self._create_2d_domains()
             self._smooth_domains()
+            
+            # ===== NEW: Extract metrics from 2D domains =====
+            metrics = self._extract_grid_quality_metrics()
+            
             self._extrude_to_3d()
             self._assign_boundary_conditions()
             cas_path, pw_path = self._export_grid()
@@ -107,6 +163,9 @@ class PointwiseGridBuilder:
                 success=True,
                 cas_file=cas_path,
                 pw_file=pw_path,
+                total_cells=metrics['quad_cell_count'],
+                total_nodes=None,  # Can add if needed
+                y_plus_achieved=None,  # Different metric
                 first_cell_height_m=self.first_cell_height_m,
             )
             
@@ -114,6 +173,9 @@ class PointwiseGridBuilder:
                 print(f"\n✓ Grid generation succeeded")
                 print(f"  CAS: {cas_path.name}")
                 print(f"  PW:  {pw_path.name}")
+            
+            # ===== NEW: Save metrics to YAML =====
+            self._save_metrics_report(cas_path.parent, metrics)
             
             return result
         
@@ -547,6 +609,12 @@ class PointwiseGridBuilder:
             with self.pw.Application.begin("Modify", self.connectors['sym_inner']) as m:
                 dist = self.connectors['sym_inner'].getDistribution(1)
                 dist.setBeginSpacing(MIN_WALL)
+        else:
+            with self.pw.Application.begin("Modify", self.connectors['out_inner']) as m:
+                dist = self.connectors['out_inner'].getDistribution(1)
+                newspacing = 2*self.connectors['sym_inner'].getAverageSpacing()
+                dist.setBeginSpacing(newspacing)
+
         
         if self.verbose:
             print(f"  ✓ Mesh spacing configured")
@@ -631,7 +699,7 @@ class PointwiseGridBuilder:
 
     def _extrude_to_3d(self):
         """Extrude to 3D with rotation"""
-        self._print_step(12, "Extrude to 3D")
+        self._print_step(13, "Extrude to 3D")
         
         extrusion_angle = self.seed.grid_sizing.extrusion_angle_deg
         
@@ -664,7 +732,7 @@ class PointwiseGridBuilder:
     
     def _assign_boundary_conditions(self):
         """Assign boundary conditions"""
-        self._print_step(13, "Assign boundary conditions")
+        self._print_step(14, "Assign boundary conditions")
         
         # Wall BC
         wall_bc = self.pw.BoundaryCondition.create()
@@ -709,7 +777,7 @@ class PointwiseGridBuilder:
     
     def _export_grid(self) -> Tuple[Path, Path]:
         """Export to CAS and PW files using absolute paths"""
-        self._print_step(14, "Export grid")
+        self._print_step(15, "Export grid")
         
         # Write to case directory (not grid subdirectory)
         cas_path = (self.case_dir / "grid.cas").resolve()
@@ -754,3 +822,56 @@ class PointwiseGridBuilder:
         """Print step"""
         if self.verbose:
             print(f"\n[{step_num}] {title}")
+    
+    def _extract_grid_quality_metrics(self) -> Dict:
+        """Extract grid quality metrics from 2D domains using Pointwise Examine"""
+        self._print_step(12,"Extract grid quality metrics")
+        
+        metrics = {
+            'quad_cell_count': None,
+            'skew_equiangle_max': None,
+            'area_ratio_max': None,
+            'aspect_ratio_max': None,
+            'first_cell_height_m': self.first_cell_height_m,
+        }
+        
+        try:
+            # Total quad cells
+            quad_count = (self.domains['inner'].getQuadrangleCellCount() + 
+                        self.domains['outer'].getQuadrangleCellCount())
+            metrics['quad_cell_count'] = quad_count
+            
+            # Domain Skew (Equiangle deviation)
+            with self.pw.Examine("DomainSkewEquiangle") as exam:
+                exam.addEntity((self.domains['inner'], self.domains['outer']))
+                exam.examine()
+                metrics['skew_equiangle_max'] = exam.getMaximum()
+            
+            # Domain Area Ratio
+            with self.pw.Examine("DomainAreaRatio") as exam:
+                exam.addEntity((self.domains['inner'], self.domains['outer']))
+                exam.examine()
+                metrics['area_ratio_max'] = exam.getMaximum()
+            
+            # Domain Aspect Ratio
+            with self.pw.Examine("DomainAspectRatio") as exam:
+                exam.addEntity((self.domains['inner'], self.domains['outer']))
+                exam.examine()
+                metrics['aspect_ratio_max'] = exam.getMaximum()
+            
+            if self.verbose:
+                print(f"  Grid quality metrics:")
+                print(f"    Quad cells:        {metrics['quad_cell_count']:,}")
+                print(f"    Skew (equiangle):  {metrics['skew_equiangle_max']:.6f}")
+                print(f"    Area ratio:        {metrics['area_ratio_max']:.6f}")
+                print(f"    Aspect ratio:      {metrics['aspect_ratio_max']:.6f}")
+                print(f"    First cell height: {metrics['first_cell_height_m']:.6e} m")
+            
+            return metrics
+        
+        except Exception as e:
+            if self.verbose:
+                print(f"  ⚠ Could not extract all metrics: {e}")
+                import traceback
+                traceback.print_exc()
+            return metrics
