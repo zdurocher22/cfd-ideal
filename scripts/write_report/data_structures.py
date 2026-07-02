@@ -143,6 +143,9 @@ class CFDRunResults:
     case_dir: Path = field(default_factory=Path)
     timestamp: datetime = field(default_factory=datetime.now)
     
+    # Input file
+    input_file_content: Optional[str] = None  # ← ADD THIS
+
     # Grid information
     grid_info: Dict[str, Any] = field(default_factory=dict)
     

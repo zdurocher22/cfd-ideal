@@ -18,6 +18,7 @@ class ConfigLoader:
             'case_dir': '.',
         },
         'files': {
+            'input_path': 'input.inp',
             'wvars_path': 'wvars.dat',
             'fvs_path': 'fvs.dat',
             'convergence_path': 'convergence.dat',

@@ -13,6 +13,7 @@ from constants import VARIABLE_METADATA
 from data_structures import StatisticsSummary, ConvergenceResults, WallQuantitiesResults
 
 
+
 # ══════════════════════════════════════════════════════════════════════════════
 # CONVERGENCE DATA READER
 # ══════════════════════════════════════════════════════════════════════════════
@@ -395,3 +396,42 @@ class FieldStatsExtractor:
             )
         
         return results
+    
+
+# ══════════════════════════════════════════════════════════════════════════════
+# INPUT FILE READER
+# ══════════════════════════════════════════════════════════════════════════════
+
+class InputFileReader:
+    """Read and store CFD input file."""
+    
+    def __init__(self, input_path: Path):
+        """
+        Initialize reader.
+        
+        Args:
+            input_path: Path to input.inp file
+        """
+        self.input_path = Path(input_path)
+    
+    def read_input_file(self) -> Optional[str]:
+        """
+        Read entire input file as string.
+        
+        Args:
+            None
+            
+        Returns:
+            File contents as string, or None if file doesn't exist
+        """
+        if not self.input_path.exists():
+            print(f'  WARNING: {self.input_path} not found. Skipping input file.')
+            return None
+        
+        try:
+            with open(self.input_path, 'r') as f:
+                content = f.read()
+            return content
+        except Exception as e:
+            print(f'  WARNING: could not read input file: {e}')
+            return None

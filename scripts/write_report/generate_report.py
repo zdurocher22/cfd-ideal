@@ -24,7 +24,7 @@ from datetime import datetime
 # Import our modules
 from config import ConfigLoader
 from readers import (
-    ConvergenceReader, WallVariablesReader, FieldStatsExtractor
+    ConvergenceReader, WallVariablesReader, FieldStatsExtractor, InputFileReader
 )
 from plot_convergence import generate_convergence_plots
 from plot_wvars import plot_wall_variables, compute_wall_statistics
@@ -67,7 +67,21 @@ def main():
         timestamp=datetime.now(),
         report_output_dir=processed_dir,
     )
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # STEP 1.5: Read input file
+    # ══════════════════════════════════════════════════════════════════════════
     
+    print('Reading input file...')
+    try:
+        input_path = config.resolve_file_path('input_path')
+        input_reader = InputFileReader(input_path)
+        results.input_file_content = input_reader.read_input_file()
+        if results.input_file_content:
+            print(f'  Input file read: {input_path.name}')
+    except Exception as e:
+        print(f'  WARNING: could not read input file: {e}')
+
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 2: Read convergence data
     # ══════════════════════════════════════════════════════════════════════════

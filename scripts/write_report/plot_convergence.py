@@ -55,7 +55,8 @@ def plot_convergence_residuals(
     else:
         ax1.legend()
     
-    fig.suptitle('Residual and CFL Convergence', fontsize=12, fontweight='bold')
+    # fig.suptitle('Residual and CFL Convergence', fontsize=12, fontweight='bold')
+    fig.subplots_adjust(hspace=0.25, wspace=0.25)  # Reduce from default 0.4
     plt.tight_layout()
     
     return fig
@@ -88,9 +89,10 @@ def plot_integrated_forces(
     
     ax.set_xlabel('Iteration')
     ax.set_ylabel('Integrated Force')
-    ax.set_title('Integrated Forces', fontsize=12, fontweight='bold')
+    # ax.set_title('Integrated Forces', fontsize=12, fontweight='bold')
     ax.legend()
     ax.grid(True, alpha=0.3)
+    fig.subplots_adjust(hspace=0.25, wspace=0.25)  # Reduce from default 0.4
     plt.tight_layout()
     
     return fig
@@ -123,9 +125,10 @@ def plot_integrated_moments(
     
     ax.set_xlabel('Iteration')
     ax.set_ylabel('Integrated Moment')
-    ax.set_title('Integrated Moments', fontsize=12, fontweight='bold')
+    # ax.set_title('Integrated Moments', fontsize=12, fontweight='bold')
     ax.legend()
     ax.grid(True, alpha=0.3)
+    fig.subplots_adjust(hspace=0.25, wspace=0.25)  # Reduce from default 0.4
     plt.tight_layout()
     
     return fig

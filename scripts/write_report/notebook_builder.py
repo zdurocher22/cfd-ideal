@@ -117,6 +117,18 @@ class NotebookBuilder:
 ---
 ''')
     
+
+    def add_input_file_section(self):
+        """Add input file contents."""
+        if not self.results.input_file_content:
+            return
+        
+        self._add_markdown('## Input File')
+        
+        # Wrap in markdown code block (monospace)
+        code_block = f'```\n{self.results.input_file_content}\n```'
+        self._add_markdown(code_block)
+
     def add_convergence_section(self):
         """Add convergence metrics and plots."""
         conv = self.results.convergence
@@ -136,7 +148,7 @@ class NotebookBuilder:
     | Iterations | {conv.n_iterations} |
     | Final CFL | {cfl_str} |
     '''
-        self._add_markdown(summary_md)
+        # self._add_markdown(summary_md)
         
         # Final forces/moments
         if conv.forces:
@@ -172,24 +184,22 @@ class NotebookBuilder:
         
         self._add_markdown('## Wall Quantities')
         
-        # Statistics table
+        # Statistics table with compact HTML
         if wall.statistics:
             self._add_markdown('### Summary Statistics')
-            stats_md = '| Variable | Min | Max | Mean |\n'
-            stats_md += '|----------|-----|-----|------|\n'
             
+            # Build HTML table on single lines
+            rows = []
             for varname in sorted(wall.statistics.keys()):
                 stat = wall.statistics[varname]
-                
-                # Format mean - FIX: ternary outside f-string
                 mean_str = f'{stat.mean:.3e}' if stat.mean else '-'
-                
-                stats_md += (f'| {varname} | '
-                        f'{stat.min:.3e} | '
-                        f'{stat.max:.3e} | '
-                        f'{mean_str} |\n')
+                rows.append(f'<tr><td>{varname}</td><td style="text-align:right">{stat.min:.3e}</td><td style="text-align:right">{stat.max:.3e}</td><td style="text-align:right">{mean_str}</td></tr>')
             
-            self._add_markdown(stats_md)
+            html_table = '<table style="font-size:11px; line-height:1.2; border-collapse:collapse; margin:5px 0;"><tr style="background-color:#f0f0f0;"><th style="border:1px solid #ddd; padding:2px 5px;">Variable</th><th style="border:1px solid #ddd; padding:2px 5px;">Min</th><th style="border:1px solid #ddd; padding:2px 5px;">Max</th><th style="border:1px solid #ddd; padding:2px 5px;">Mean</th></tr>'
+            html_table += ''.join(rows)
+            html_table += '</table>'
+            
+            self._add_markdown(html_table)
         
         # Plots
         for plot_name, fig in wall.figures.items():
@@ -197,11 +207,29 @@ class NotebookBuilder:
             self._add_figure(fig, caption)
     
     def add_field_contours_section(self):
-        """Add field contour plots."""
+        """Add field contours: density full width, then 2x2 grid."""
         field = self.results.field_contours
         
         self._add_markdown('## Field Contours')
         
+        # Density full size
+        density_plot = next((p for p in field.plots if 'density' in p.variable.lower()), None)
+        if density_plot and density_plot.image_path:
+            self._add_image_file(Path(density_plot.image_path))
+        
+        # Other plots in 2x2 grid using HTML table
+        other_plots = [p for p in field.plots if 'density' not in p.variable.lower()]
+        
+        if len(other_plots) >= 4:
+            html_table = '<table><tr>'
+            for i, plot in enumerate(other_plots[:4]):
+                if i == 2:
+                    html_table += '</tr><tr>'
+                img_html = f'<td><img src="./{plot.image_path.name}" width="100%"></td>'
+                html_table += img_html
+            html_table += '</tr></table>'
+            self._add_markdown(html_table)
+
         # Grid info
         if field.n_cells or field.n_nodes:
             self._add_markdown('### Grid Information')
@@ -215,8 +243,8 @@ class NotebookBuilder:
             self._add_markdown(grid_md)
         
         # Contour plots
-        for plot_config in field.plots:
-            self._add_markdown(f'### {plot_config.variable.title()}')
+        # for plot_config in field.plots:
+        #     self._add_markdown(f'### {plot_config.variable.title()}')
             
             # Statistics
             if plot_config.statistics:
@@ -259,10 +287,11 @@ All source files and processed data are available in the case directory.
             nbformat Notebook object
         """
         if sections is None:
-            sections = ['title', 'convergence', 'wall_variables', 'field_contours', 'summary']
+            sections = ['title', 'input_file', 'convergence', 'wall_variables', 'field_contours', 'summary']
         
         section_methods = {
             'title': self.add_title_section,
+            'input_file': self.add_input_file_section,
             'convergence': self.add_convergence_section,
             'wall_variables': self.add_wall_variables_section,
             'field_contours': self.add_field_contours_section,

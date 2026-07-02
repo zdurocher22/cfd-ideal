@@ -18,7 +18,6 @@ def _stacked_subplots(
     pairs: List[Tuple[str, str]],
     x: np.ndarray,
     data: Dict[str, np.ndarray],
-    title: str,
 ) -> Optional[plt.Figure]:
     """
     Create vertically stacked subplots sharing the x-axis.
@@ -27,7 +26,6 @@ def _stacked_subplots(
         pairs: List of (varname, matplotlib_color_string) tuples
         x: x-coordinate array for plotting
         data: Dict of {varname: data_array}
-        title: Figure title
         
     Returns:
         Matplotlib figure object, or None if no data available
@@ -38,7 +36,7 @@ def _stacked_subplots(
         return None
     
     n = len(available)
-    fig, axes = plt.subplots(n, 1, figsize=(10, 3.8 * n), sharex=True)
+    fig, axes = plt.subplots(n, 1, figsize=(10, 2.0 * n), sharex=True)
     if n == 1:
         axes = [axes]
     
@@ -48,7 +46,7 @@ def _stacked_subplots(
         ax.grid(True, alpha=0.3)
     
     axes[-1].set_xlabel('x  (m)')
-    fig.suptitle(title, fontsize=12, fontweight='bold')
+    fig.subplots_adjust(hspace=0.25, wspace=0.25)
     plt.tight_layout()
     
     return fig
@@ -71,45 +69,51 @@ def plot_wall_variables(data: Dict[str, np.ndarray]) -> Dict[str, plt.Figure]:
     x = data['x_cell']
     figures = {}
     
-    # ── Figure 1: Pressure & Temperature ──────────────────────────────────────
-    fig1 = _stacked_subplots(
-        [('p', 'tab:blue'), ('t', 'tab:red')],
-        x, data,
-        'Wall Pressure & Temperature'
-    )
-    if fig1:
-        figures['pressure_temperature'] = fig1
+    # ── Figure 1: Wall Variables in 2x2 Grid ──────────────────────────────────
+    fig, axes = plt.subplots(2, 2, figsize=(12, 4), sharex=True)
+    axes = axes.flatten()
     
-    # ── Figure 2: Heat Flux & Shear Stress ────────────────────────────────────
-    fig2 = _stacked_subplots(
-        [('qw', 'tab:green'), ('tauw', 'tab:purple')],
-        x, data,
-        'Wall Heat Flux & Shear Stress'
-    )
-    if fig2:
-        figures['heat_flux_shear'] = fig2
+    plot_configs = [
+        ('p', 'tab:blue', 0),      # Top-left
+        ('t', 'tab:red', 1),       # Top-right
+        ('qw', 'tab:green', 2),    # Bottom-left
+        ('tauw', 'tab:purple', 3)  # Bottom-right
+    ]
     
-    # ── Figure 3: y⁺ Distribution ─────────────────────────────────────────────
+    for varname, color, ax_idx in plot_configs:
+        if varname in data:
+            axes[ax_idx].plot(x, data[varname], color=color, lw=1.5)
+            axes[ax_idx].set_ylabel(get_ylabel(varname))
+            axes[ax_idx].grid(True, alpha=0.3)
+    
+    # Set x-labels on bottom row only
+    axes[2].set_xlabel('x  (m)')
+    axes[3].set_xlabel('x  (m)')
+    
+    fig.subplots_adjust(hspace=0.3, wspace=0.3)
+    plt.tight_layout()
+    figures['wall_variables'] = fig
+    
+    # ── Figure 2: y+ Distribution ─────────────────────────────────────────────
     if 'yplus' in data:
-        fig, ax = plt.subplots(figsize=(10, 4))
+        fig, ax = plt.subplots(figsize=(10, 2))
         ax.plot(x, data['yplus'], color='tab:orange', lw=1.5)
         ax.axhline(1.0, color='red', ls='--', lw=1.0,
                    label='y_plus = 1  (RANS target)')
         ax.set_xlabel('x  (m)')
         ax.set_ylabel(get_ylabel('yplus'))
-        ax.set_title('y⁺ Distribution', fontsize=12, fontweight='bold')
         ax.legend()
         ax.grid(True, alpha=0.3)
+        fig.subplots_adjust(hspace=0.25, wspace=0.25)
         plt.tight_layout()
         figures['yplus'] = fig
     
-    # ── Figure 4: Boundary Layer Thicknesses ───────────────────────────────────
+    # ── Figure 3: Boundary Layer Thicknesses ───────────────────────────────────
     fig4 = _stacked_subplots(
         [('delta', 'tab:blue'),
          ('disp', 'tab:orange'),
          ('momt', 'tab:green')],
-        x, data,
-        'Boundary Layer Thicknesses'
+        x, data
     )
     if fig4:
         figures['bl_thicknesses'] = fig4

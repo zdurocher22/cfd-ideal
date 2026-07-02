@@ -88,6 +88,7 @@ class TecplotBatchRunner:
             plot.view.theta = 0
             plot.view.fit_data(consider_blanking=True)
             tp.active_frame().plot(PlotType.Cartesian3D).use_lighting_effect=False
+            tp.active_frame().plot().frame.height=5
 
             
             # Contour aesthetics
