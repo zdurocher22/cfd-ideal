@@ -419,19 +419,20 @@ with pw.Application.begin("Create") as creator:
 #====================================================================
 # Fix domain skewness
 #====================================================================
-# with pw.Application.begin("EllipticSolver", (domain1)) as elliptic_solver:
-#     domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
-#     elliptic_solver.run(100)
+with pw.Application.begin("EllipticSolver", (domain1)) as elliptic_solver:
+    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
+    elliptic_solver.run(100)
 
 with pw.Application.begin("EllipticSolver", (domain1)) as solver:
-     domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=4)
-     domain1.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-     solver.run(100)
+    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=4)
+    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
+    domain1.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
+    solver.run(100)
 
 with pw.Application.begin("EllipticSolver", (domain2)) as solver:
-     domain2.setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=4)
-     domain2.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-     solver.run(100)  
+    domain2.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
+    domain2.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
+    solver.run(100)  
 
 
 #====================================================================
@@ -443,17 +444,20 @@ print(domain1.getQuadrangleCellCount()+domain2.getQuadrangleCellCount())
 with pw.Examine("DomainSkewEquiangle") as exam:
     exam.addEntity((domain1,domain2))
     exam.examine()
+    print("\nMax Skewness")
     print(exam.getMaximum())
 
 
 with pw.Examine("DomainAreaRatio") as exam:
     exam.addEntity((domain1,domain2))
     exam.examine()
+    print("\nMax Area Ratio")
     print(exam.getMaximum())
 
 with pw.Examine("DomainAspectRatio") as exam:
     exam.addEntity((domain1,domain2))
     exam.examine()
+    print("\nMax Aspect Ratio")
     print(exam.getMaximum())
 
 print(sym_con_inner.getAverageSpacing())

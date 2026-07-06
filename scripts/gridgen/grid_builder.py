@@ -663,18 +663,7 @@ class PointwiseGridBuilder:
         if self.verbose:
             print(f"  ✓ 2D domains created")
     
-    # def _smooth_domains(self):
-    #     """Smooth domains with elliptic solver"""
-    #     self._print_step(11, "Smooth domains")
-        
-    #     with self.pw.Application.begin("EllipticSolver", 
-    #                                    (self.domains['inner'], self.domains['outer'])) as solver:
-    #         solver.run(100)
-        
-    #     self.pw.Display.resetView("-Z")
-        
-    #     if self.verbose:
-    #         print(f"  ✓ Domains smoothed (100 iterations)")
+
     
     def _smooth_domains(self):
         """Smooth domains with elliptic solver"""
@@ -682,13 +671,13 @@ class PointwiseGridBuilder:
         
         with self.pw.Application.begin("EllipticSolver", 
                                        self.domains['inner']) as solver:
-            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=4)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
             self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
             solver.run(100)
 
         with self.pw.Application.begin("EllipticSolver", 
                                        self.domains['outer']) as solver:
-            self.domains['outer'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=4)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
             self.domains['outer'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
             solver.run(100)
 
