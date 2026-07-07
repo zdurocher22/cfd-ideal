@@ -746,7 +746,7 @@ class PointwiseGridBuilder:
         # Translate
         with self.pw.Application.begin("Modify", 
                                        (self.domains['inner'], self.domains['outer'])) as m:
-            transform = Transform.translation([0, 0, 0.001])
+            transform = Transform.translation([0, 0.001, 0])
             self.pw.Entity.transform(transform, m.getEntities())
         
         # Create unstructured faces and extrude block

@@ -152,14 +152,23 @@ class FirstCellHeightCalculator:
         """Build FreestreamState from CaseSeed"""
         # For now, assume freestream.temperature_k, pressure_pa are set
         # In full implementation, use atmospheric model to look these up
-        
+
         if self.freestream.temperature_k is None:
             raise ValueError("freestream.temperature_k not set. Use atmospheric model.")
         if self.freestream.pressure_pa is None:
             raise ValueError("freestream.pressure_pa not set. Use atmospheric model.")
-        
+
+        mach_value = None
+        for attr_name in ("mach", "mach_number"):
+            if hasattr(self.freestream, attr_name):
+                mach_value = getattr(self.freestream, attr_name)
+                break
+
+        if mach_value is None:
+            raise AttributeError("Freestream object does not expose a Mach number field")
+
         return FreestreamState(
-            mach=self.freestream.mach,
+            mach=mach_value,
             temperature_k=self.freestream.temperature_k,
             pressure_pa=self.freestream.pressure_pa,
             altitude_m=self.freestream.altitude_m,

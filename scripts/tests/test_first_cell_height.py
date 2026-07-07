@@ -7,6 +7,7 @@ Unit tests for first cell height calculation.
 import pytest
 import numpy as np
 from pathlib import Path
+from types import SimpleNamespace
 
 from gridgen.grid_sizing.physics import (
     sutherland_viscosity,
@@ -150,6 +151,30 @@ class TestFirstCellHeightCalculator:
         # Results should be within an order of magnitude
         ratio = results["atay_yapici"] / results["rogers"]
         assert 0.1 < ratio < 10.0
+
+    def test_accepts_freestream_with_mach_number_field(self):
+        """Calculator should work with newer seed objects that expose mach_number."""
+        freestream = SimpleNamespace(
+            mach_number=5.0,
+            temperature_k=250.0,
+            pressure_pa=10000.0,
+            altitude_m=30000.0,
+        )
+        geometry = SimpleNamespace(nose_radius_m=0.1524)
+
+        calculator = FirstCellHeightCalculator(
+            freestream=freestream,
+            geometry=geometry,
+            yplus_target=0.1,
+            wall_temperature_k=270.0,
+            method="direct",
+            verbose=False,
+        )
+
+        result = calculator.compute()
+
+        assert result.delta_y_m > 0
+        assert np.isfinite(result.delta_y_m)
 
 
 if __name__ == "__main__":

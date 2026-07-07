@@ -203,20 +203,20 @@ class TecplotBatchRunner:
 
         num_points = 50
         coordinate_sets = [
+            # {
+            #     'xstart': initial_x,
+            #     'ystart': 0.001,
+            #     'zstart': 0.00100000004749745,
+            #     'xend': 0.0,
+            #     'yend': 0.001,
+            #     'zend': 0.00100000004749745,
+            # },
             {
                 'xstart': initial_x,
-                'ystart': 0.000866025444917912,
-                'zstart': 0.00100000004749745,
-                'xend': 0.0,
-                'yend': 0.000866025444917912,
-                'zend': 0.00100000004749745,
-            },
-            {
-                'xstart': initial_x,
-                'ystart': 0.0,
+                'ystart': 0.001,
                 'zstart': 0.0,
                 'xend': 0.0,
-                'yend': 0.0,
+                'yend': 0.001,
                 'zend': 0.0,
             },
         ]

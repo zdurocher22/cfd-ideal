@@ -1,12 +1,13 @@
 # scripts/core/validators.py
 
-from pydantic import BaseModel, Field, validator
+from pydantic import BaseModel, Field, root_validator, validator
 from typing import Optional, List
 from enum import Enum
 
 class FreestreamConditions(BaseModel):
     altitude_m: float = Field(..., description="Altitude in meters")
-    mach: float = Field(..., description="Freestream Mach number")
+    mach: Optional[float] = Field(None, description="Freestream Mach number")
+    mach_number: Optional[float] = Field(None, description="Freestream Mach number")
     atmosphere_model: str = "nrlmsise00"
     
     # Atmospheric lookups (computed)
@@ -14,6 +15,19 @@ class FreestreamConditions(BaseModel):
     pressure_pa: Optional[float] = None
     velocity_ms: Optional[float] = None
     reynolds_per_m: Optional[float] = None
+
+    @root_validator(pre=True)
+    def normalize_mach(cls, values):
+        mach = values.get("mach")
+        mach_number = values.get("mach_number")
+
+        if mach is None and mach_number is None:
+            raise ValueError("Either mach or mach_number must be provided")
+        if mach is None and mach_number is not None:
+            values["mach"] = mach_number
+        elif mach_number is None and mach is not None:
+            values["mach_number"] = mach
+        return values
 
 class PhysicsSettings(BaseModel):
     ivisc: int = Field(1, description="Viscous flag: 0=inviscid, 1=viscous")
