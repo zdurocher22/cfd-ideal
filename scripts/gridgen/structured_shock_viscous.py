@@ -312,9 +312,9 @@ pw.Display.resetView("-Z")
 #====================================================================
 # Set connector point Dimension and Spacing
 #====================================================================
-LENGTHWISE_DIM = 120
-INNER_DIM = 35
-OUTER_DIM = 15
+LENGTHWISE_DIM = 40
+INNER_DIM = 20
+OUTER_DIM = 10
 
 print("\nAdjusting Points on Connectors")
 #====Dimensions======================================================
@@ -329,11 +329,12 @@ out_con_outer.setDimension(OUTER_DIM)
 MIN_WALL = 0.0001  # minimum spacing at wall
 MIN_SHOCK = 0.0001 # minimum spacing at shock
 MIN_NOSE = 0.001   # minimum spacing at nose
-SHOCK_NOSE_SCALE = 1.15   # scale flowwise spacing on shock connector
-OUTER_NOSE_SCALE = SHOCK_SCALE_X*SHOCK_SCALE_Y*1.05  # "" outer connector
+SHOCK_NOSE_SCALE = (abs(pt2[0])+RAMC_R)/(abs(pt1[0])+RAMC_R)  # scale flowwise spacing on shock connector
+# OUTER_NOSE_SCALE = math.sqrt(SHOCK_SCALE_X*SHOCK_SCALE_Y)*SHOCK_NOSE_SCALE  # "" outer connector
+OUTER_NOSE_SCALE = (abs(pt3[0])+RAMC_R)/(abs(pt1[0])+RAMC_R)*1.3   # "" outer connector
 
-OUT_SCALE = (pt4[1]-pt6[1])/(pt1[0]-pt3[0])
-print(OUT_SCALE)
+print(SHOCK_NOSE_SCALE)
+print(OUTER_NOSE_SCALE)
 
 # set uniform lengthwise distributions to start out
 with pw.Application.begin("Modify", bluntnose_con) as modify_mode:
@@ -419,20 +420,70 @@ with pw.Application.begin("Create") as creator:
 #====================================================================
 # Fix domain skewness
 #====================================================================
-with pw.Application.begin("EllipticSolver", (domain1)) as elliptic_solver:
-    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
-    elliptic_solver.run(100)
+# with pw.Application.begin("EllipticSolver", (domain1)) as elliptic_solver:
+#     domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
+#     elliptic_solver.run(100)
+
+# with pw.Application.begin("EllipticSolver", (domain1)) as solver:
+#     domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=4)
+#     domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
+#     domain1.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
+#     solver.run(100)
+
+# with pw.Application.begin("EllipticSolver", (domain2)) as solver:
+#     domain2.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
+#     domain2.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
+#     solver.run(100)  
+
+# numbering for domain edges is:
+# 1  wall
+# 2  sym
+# 3  inflow
+# 4  outflow
+
 
 with pw.Application.begin("EllipticSolver", (domain1)) as solver:
-    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=4)
-    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
+    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
+    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
+    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=3)
+    domain1.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
+
+    domain1.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
+    domain1.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
+    domain1.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
+    domain1.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
+    
+    # allows points to slide to get to more optimal spacing
+    domain1.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=1)
     domain1.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-    solver.run(100)
+
+    solver.run(2*LENGTHWISE_DIM)
+
+
+with pw.Application.begin("EllipticSolver", (domain1)) as solver:
+    # fix points in place to allow edge angle blending to work
+    domain1.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=3)
+    domain1.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
+    # apply orthogonal blending
+    domain1.setEllipticSolverAttribute("EdgeAngleBlend", 20, edge=1)
+    domain1.setEllipticSolverAttribute("EdgeAngleBlend", 20, edge=3)
+
+    solver.run(500)
 
 with pw.Application.begin("EllipticSolver", (domain2)) as solver:
-    domain2.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
+    domain2.setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=1)
+    domain2.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
+    domain2.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
+    domain2.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
+
+    domain2.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
+    domain2.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
+    domain2.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=3)
+    domain2.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
+
+    domain2.setEllipticSolverAttribute("EdgeAngleBlend", 20, edge=1)
     domain2.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-    solver.run(100)  
+    solver.run(500)  
 
 
 #====================================================================
@@ -460,7 +511,7 @@ with pw.Examine("DomainAspectRatio") as exam:
     print("\nMax Aspect Ratio")
     print(exam.getMaximum())
 
-print(sym_con_inner.getAverageSpacing())
+# print(sym_con_inner.getAverageSpacing())
 
 # with pw.Application.begin("EllipticSolver", [domain1]) as solver:
 #     domain1.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)

@@ -1,6 +1,6 @@
 case:
   description: "RAM-C at M=23.9, 30km altitude"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\first_test_inviscid_c4"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\first_test_inviscid_c5"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -19,15 +19,15 @@ geometry:
   cone_angle_deg: 9.0
 
 grid_sizing:
-  shock_to_body_points: 35
+  shock_to_body_points: 50
   shock_to_edge_points: 15
   body_nose_spacing: 0.001
-  shock_spacing: 0.001
+  shock_spacing: 0.0001
   push_ratio: 0.5
   extrusion_angle_deg: 6.0
-  lengthwise_dim: 120
-  inner_dim: 35
-  outer_dim: 15
+  lengthwise_dim: 200
+  # inner_dim: 35
+  # outer_dim: 15
   first_cell_height_method: "atay_yapici"
   target_yplus: 0.1
 

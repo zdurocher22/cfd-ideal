@@ -540,11 +540,13 @@ class PointwiseGridBuilder:
         inner_dim = self.seed.grid_sizing.shock_to_body_points
         outer_dim = self.seed.grid_sizing.shock_to_edge_points
         
+        RAMC_R = self.seed.geometry.nose_radius_m
+
         MIN_WALL = self.first_cell_height_m if self.seed.physics.ivisc else 0.0
         MIN_SHOCK = self.seed.grid_sizing.shock_spacing
         MIN_NOSE = self.seed.grid_sizing.body_nose_spacing
-        SHOCK_NOSE_SCALE = 1.15
-        OUTER_NOSE_SCALE = SHOCK_NOSE_SCALE * math.sqrt(self.shock_scale_y*self.shock_scale_x)
+        SHOCK_NOSE_SCALE = (abs(self.pt2[0])+RAMC_R)/(abs(self.pt1[0])+RAMC_R)
+        OUTER_NOSE_SCALE = (abs(self.pt3[0])+RAMC_R)/(abs(self.pt1[0])+RAMC_R)*1.3
         
         if self.verbose:
             print(f"  Setting dimensions and spacing")
@@ -669,22 +671,71 @@ class PointwiseGridBuilder:
         """Smooth domains with elliptic solver"""
         self._print_step(11, "Smooth domains")
         
-        with self.pw.Application.begin("EllipticSolver", 
-                                       self.domains['inner']) as solver:
-            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-            solver.run(100)
+        # with self.pw.Application.begin("EllipticSolver", 
+        #                                self.domains['inner']) as solver:
+        #     self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
+        #     self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=4)
+        #     self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
 
-        with self.pw.Application.begin("EllipticSolver", 
-                                       self.domains['outer']) as solver:
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-            solver.run(100)
+        #     self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
+        #     self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
+        #     solver.run(100)
 
-        self.pw.Display.resetView("-Z")
+        # with self.pw.Application.begin("EllipticSolver", 
+        #                                self.domains['outer']) as solver:
+        #     self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
+        #     self.domains['outer'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
+        #     solver.run(100)
+
+        # self.pw.Display.resetView("-Z")
         
-        if self.verbose:
-            print(f"  ✓ Domains smoothed (100 iterations)")
+        # if self.verbose:
+        #     print(f"  ✓ Domains smoothed (100 iterations)")
+
+
+        with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
+            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=3)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
+
+            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
+            
+            # allows points to slide to get to more optimal spacing
+            self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=1)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
+
+            solver.run(2*self.seed.grid_sizing.lengthwise_dim)
+
+
+        with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
+            # fix points in place to allow edge angle blending to work
+            self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=3)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
+            # apply orthogonal blending
+            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleBlend", 20, edge=1)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleBlend", 20, edge=3)
+
+            solver.run(500)
+
+        with self.pw.Application.begin("EllipticSolver", (self.domains['outer'])) as solver:
+            self.domains['outer'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=1)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
+
+            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=3)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
+
+            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleBlend", 20, edge=1)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
+            solver.run(500)  
+
 
     def _extrude_to_3d(self):
         """Extrude to 3D with rotation"""
