@@ -29,7 +29,7 @@ from readers import (
 from plot_convergence import generate_convergence_plots
 from plot_wvars import plot_wall_variables, compute_wall_statistics
 from tecplot_runner import TecplotBatchRunner
-from data_structures import CFDRunResults, FieldContourPlot, FieldContoursResults, GridGenerationDetails  
+from data_structures import CFDRunResults, FieldContourPlot, FieldContoursResults, GridGenerationDetails, LineProfileResults  
 from notebook_builder import NotebookBuilder
 
 
@@ -97,10 +97,6 @@ def main():
         grid_metrics_path = config.resolve_file_path('grid_metrics_path')
         metrics_reader = GridMetricsReader(grid_metrics_path)
         metrics = metrics_reader.read_metrics()
-        
-        print("\n \n")
-        print(grid_metrics_path)
-        print(metrics)
 
         # Store in results
         results.grid_generation = GridGenerationDetails(
@@ -115,10 +111,6 @@ def main():
             max_area_ratio=metrics.get('max_area_ratio'),
             max_aspect_ratio=metrics.get('max_aspect_ratio'),
         )
-
-        print("\n \n")
-        print(results.grid_generation)
-        print("\n \n")
 
 
         if any(seed_values.values()) or any(metrics.values()):
@@ -192,15 +184,21 @@ def main():
         fvs_path = config.resolve_file_path('fvs_path')
         plots_config = config.get('plotting', 'contours', default=[])
         
-        if plots_config:
-            # Check if fvs.dat exists first
-            if not fvs_path.exists():
-                print(f'  WARNING: {fvs_path} not found. Skipping field plots.')
-            else:
+        if fvs_path.exists():
+            try:
+                runner = TecplotBatchRunner(fvs_path, processed_dir)
+                runner.load_solution()
+
+                print('  Extracting stagnation streamline line...')
                 try:
-                    runner = TecplotBatchRunner(fvs_path, processed_dir)
-                    runner.load_solution()
-                    
+                    line_results = runner.extract_stagnation_line(processed_dir / 'line.dat')
+                    results.line_profiles.line_path = line_results['line_path']
+                    results.line_profiles.variables = line_results['data']
+                    results.line_profiles.figures = line_results['figures']
+                except Exception as line_error:
+                    print(f'  WARNING: streamline extraction failed: {line_error!r}')
+
+                if plots_config:
                     png_results = runner.generate_plots(plots_config)
                     
                     # Extract field statistics
@@ -221,9 +219,11 @@ def main():
                             statistics=field_stats.get(varname),
                         )
                         results.field_contours.plots.append(plot_obj)
-                
-                except RuntimeError as e:
-                    print(f'  WARNING: Tecplot not available: {e}')
+            
+            except RuntimeError as e:
+                print(f'  WARNING: Tecplot not available: {e}')
+        else:
+            print(f'  WARNING: {fvs_path} not found. Skipping field plots and streamline extraction.')
         
     except Exception as e:
         print(f'  WARNING: could not generate field plots: {e}')

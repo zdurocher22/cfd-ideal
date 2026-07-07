@@ -131,6 +131,20 @@ class FieldContoursResults:
 
 
 @dataclass
+class LineProfileResults:
+    """Streamline profile data and generated figures."""
+    line_path: Optional[Path] = None
+    variables: Dict[str, np.ndarray] = field(default_factory=dict)
+    figures: Dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict:
+        return {
+            'line_path': str(self.line_path) if self.line_path else None,
+            'variables': list(self.variables.keys()),
+        }
+
+
+@dataclass
 class CFDRunResults:
     """
     Unified container for all CFD run results.
@@ -157,6 +171,9 @@ class CFDRunResults:
     
     # Field contours
     field_contours: FieldContoursResults = field(default_factory=FieldContoursResults)
+
+    # Line profiles
+    line_profiles: LineProfileResults = field(default_factory=LineProfileResults)
     
     # Output paths
     report_output_dir: Optional[Path] = None
@@ -178,6 +195,7 @@ class CFDRunResults:
         'convergence': self.convergence.to_dict(),
         'wall_quantities': self.wall_quantities.to_dict(),
         'field_contours': self.field_contours.to_dict(),
+        'line_profiles': self.line_profiles.to_dict(),
         }
     
     def save_stats_json(self, output_path: Path):

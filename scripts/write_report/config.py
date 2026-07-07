@@ -34,6 +34,7 @@ class ConfigLoader:
                 'grid_overview',
                 'convergence',
                 'wall_variables',
+                'line_profiles',
                 'field_contours',
                 'summary_stats',
             ],

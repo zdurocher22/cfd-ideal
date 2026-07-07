@@ -86,7 +86,7 @@ class GridMetricsReader:
         try:
             with open(self.grid_metrics_path, 'r') as f:
                 metrics = yaml.safe_load(f)
-                print(metrics)            
+                # print(metrics)            
 
             grid_metrics = metrics.get('grid_quality_metrics', {})
             return {

@@ -206,6 +206,19 @@ class NotebookBuilder:
             caption = plot_name.replace('_', ' ').title()
             self._add_figure(fig, caption)
     
+    def add_line_profiles_section(self):
+        """Add streamline line-profile plots."""
+        line_profiles = self.results.line_profiles
+        if not line_profiles.line_path and not line_profiles.figures:
+            return
+
+        self._add_markdown('## Streamline Profiles')
+        self._add_markdown(f'Line data saved to {line_profiles.line_path.name if line_profiles.line_path else "line.dat"}.')
+
+        for varname, figure_path in line_profiles.figures.items():
+            if figure_path and Path(figure_path).exists():
+                self._add_image_file(Path(figure_path), f'{varname} along streamline')
+
     def add_field_contours_section(self):
         """Add field contours: density full width, then 2x2 grid."""
         field = self.results.field_contours
@@ -295,6 +308,7 @@ All source files and processed data are available in the case directory.
             'grid_generation': self.add_grid_generation_section,
             'convergence': self.add_convergence_section,
             'wall_variables': self.add_wall_variables_section,
+            'line_profiles': self.add_line_profiles_section,
             'field_contours': self.add_field_contours_section,
             'summary': self.add_summary_section,
         }
