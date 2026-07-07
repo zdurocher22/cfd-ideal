@@ -1,0 +1,12 @@
+! Initialize the postprocessing object
+
+pob_init
+
+! Write the full volume solution
+pob_write_fvs file=fvs.dat vars=rho,uvw,vmag,t,p,m
+
+! Write wall vars for noslipwall
+pob_write_wvars file=wvars.dat vars=rho,uvw,t,ttot,p,ptot,g,m,cv,cp,ht,mu,kt,qw,tauw,ustar,yplus,delta,disp,momt,vmedge izt=3
+
+! Exit the postprocessor
+quit

@@ -27,6 +27,8 @@ Write-Host "Syncing directory structure and matching files to remote..."
 rclone sync $LOCAL_ROOT $REMOTE_ROOT `
   --include "*.cas" `
   --include "*.inp" `
+  --include "*.sh" `
+  --include "*.scr" `
   --exclude "*" `
   -v `
   --progress
