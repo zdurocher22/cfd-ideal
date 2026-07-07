@@ -42,7 +42,7 @@ class CaseBuilder:
             Path to case seed YAML file
         """
         self.seed_yaml = Path(seed_yaml).resolve()
-        
+        self.verbose = True
         # Load and validate seed
         self.seed = CaseSeed.from_yaml(self.seed_yaml)
         
@@ -96,7 +96,9 @@ class CaseBuilder:
             
             # Stage 2: Copy seed
             self._copy_seed()
-            
+            # also copy case scripts for use on remote HPC
+            self._copy_case_scripts()
+
             # Stage 3: Extract shock (if enabled and fvs.dat available)
             if "shock" not in skip_stages and self.fvs_path:
                 self._extract_shock()
@@ -170,6 +172,43 @@ class CaseBuilder:
         
         print(f"  ✓ {seed_dest.name}")
     
+    def _copy_case_scripts(self):
+        """Copy specific case scripts to case directory"""
+        print(f"\n[2b/7] Copy case scripts")
+        
+        # Source directory: cfd_locl/run_seeds/case_scripts
+        seed_parent = self.seed_yaml.parent
+        case_scripts_src = seed_parent / "case_scripts"
+        
+        if not case_scripts_src.exists():
+            print(f"  ⚠ case_scripts directory not found")
+            return
+        
+        # Files to copy
+        files_to_copy = [
+            "post.scr",
+            "sendit.sh",
+            "run_postpar.sh",
+            "run_prepar.sh"
+        ]
+        
+        # Copy each file
+        copied = 0
+        for filename in files_to_copy:
+            src = case_scripts_src / filename
+            if src.exists():
+                dest = self.case_dir / filename
+                shutil.copy2(src, dest)
+                if self.verbose:
+                    print(f"  ✓ {filename}")
+                copied += 1
+            else:
+                if self.verbose:
+                    print(f"  ⚠ {filename} not found (skipping)")
+        
+        if copied > 0:
+            print(f"  ✓ Copied {copied} case scripts")
+
     def _extract_shock(self):
         """Extract shock location from inviscid run"""
         print(f"\n[3/7] Extract shock isosurface")

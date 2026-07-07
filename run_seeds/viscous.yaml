@@ -1,6 +1,6 @@
 case:
   description: "RAM-C at M=23.9, 30km altitude"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\first_test_viscous"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\first_test_viscous_c2"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
