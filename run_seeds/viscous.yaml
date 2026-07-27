@@ -1,6 +1,6 @@
 case:
   description: "RAM-C at M=23.9, 30km altitude"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\first_test_viscous_c2"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\deleteme"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -26,8 +26,6 @@ grid_sizing:
   push_ratio: 0.5
   extrusion_angle_deg: 6.0
   lengthwise_dim: 200
-  # inner_dim: 35
-  # outer_dim: 15
   first_cell_height_method: "atay_yapici"
   target_yplus: 0.1
 
@@ -43,7 +41,7 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  fvs_path: "C:\\Users\\zduro\\cfd_locl\\cases\\first_test_inviscid_c5\\fvs.dat"
+  fvs_path: "C:\\Users\\zduro\\cfd_locl\\cases\\first_test_viscous_c3\\fvs.dat"
   
   important:
     nstop: 20000
