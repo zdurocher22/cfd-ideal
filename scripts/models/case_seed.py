@@ -54,6 +54,8 @@ class GridSizingParameters:
     shock_to_edge_points: int
     body_nose_spacing: float
     shock_spacing: float
+    downstream_growth_factor_body: float
+    downstream_growth_factor_shock: float
     push_ratio: float
     
     extrusion_angle_deg: float = 6.0

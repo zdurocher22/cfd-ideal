@@ -547,6 +547,8 @@ class PointwiseGridBuilder:
         MIN_NOSE = self.seed.grid_sizing.body_nose_spacing
         SHOCK_NOSE_SCALE = (abs(self.pt2[0])+RAMC_R)/(abs(self.pt1[0])+RAMC_R)
         OUTER_NOSE_SCALE = (abs(self.pt3[0])+RAMC_R)/(abs(self.pt1[0])+RAMC_R)*1.3
+        DOWNSTREAM_GROWTH_BODY = self.seed.grid_sizing.downstream_growth_factor_body
+        DOWNSTREAM_GROWTH_SHOCK = self.seed.grid_sizing.downstream_growth_factor_shock
         
         if self.verbose:
             print(f"  Setting dimensions and spacing")
@@ -572,6 +574,7 @@ class PointwiseGridBuilder:
             with self.pw.Application.begin("Modify", self.connectors[con_name]) as m:
                 self.connectors[con_name].replaceDistribution(1, self.pw.DistributionTanh())
         
+
         # Set spacing at nose
         with self.pw.Application.begin("Modify", self.connectors['bluntnose']) as m:
             dist = self.connectors['bluntnose'].getDistribution(1)
@@ -585,6 +588,7 @@ class PointwiseGridBuilder:
             dist = self.connectors['outer'].getDistribution(1)
             dist.setBeginSpacing(MIN_NOSE * OUTER_NOSE_SCALE)
         
+
         # Set spacing at shock
         with self.pw.Application.begin("Modify", self.connectors['sym_inner']) as m:
             dist = self.connectors['sym_inner'].getDistribution(1)
@@ -596,17 +600,18 @@ class PointwiseGridBuilder:
         
         with self.pw.Application.begin("Modify", self.connectors['out_inner']) as m:
             dist = self.connectors['out_inner'].getDistribution(1)
-            dist.setEndSpacing(MIN_SHOCK)
+            dist.setEndSpacing(MIN_SHOCK*DOWNSTREAM_GROWTH_SHOCK)
         
         with self.pw.Application.begin("Modify", self.connectors['out_outer']) as m:
             dist = self.connectors['out_outer'].getDistribution(1)
-            dist.setBeginSpacing(MIN_SHOCK)
+            dist.setBeginSpacing(MIN_SHOCK*DOWNSTREAM_GROWTH_SHOCK)
         
+
         # Set wall spacing (only if viscous)
         if self.seed.physics.ivisc == 1 and MIN_WALL > 0:
             with self.pw.Application.begin("Modify", self.connectors['out_inner']) as m:
                 dist = self.connectors['out_inner'].getDistribution(1)
-                dist.setBeginSpacing(MIN_WALL)
+                dist.setBeginSpacing(MIN_WALL*DOWNSTREAM_GROWTH_BODY)
             
             with self.pw.Application.begin("Modify", self.connectors['sym_inner']) as m:
                 dist = self.connectors['sym_inner'].getDistribution(1)

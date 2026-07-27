@@ -1,6 +1,6 @@
 case:
   description: "RAM-C at M=23.9, 30km altitude"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\adjusted_first_height"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\testing_scaling_downstream"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -23,6 +23,8 @@ grid_sizing:
   shock_to_edge_points: 15
   body_nose_spacing: 0.001
   shock_spacing: 0.0001
+  downstream_growth_factor_body: 4
+  downstream_growth_factor_shock: 2
   push_ratio: 0.5
   extrusion_angle_deg: 6.0
   lengthwise_dim: 200
