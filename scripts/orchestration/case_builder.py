@@ -189,7 +189,8 @@ class CaseBuilder:
             "post.scr",
             "sendit.sh",
             "run_postpar.sh",
-            "run_prepar.sh"
+            "run_prepar.sh",
+            "config.yaml"
         ]
         
         # Copy each file
@@ -315,6 +316,7 @@ class CaseBuilder:
             yplus_target=self.seed.grid_sizing.target_yplus,
             wall_temperature_k=self.seed.solver.boundary_conditions.wall_temperature_k,
             method=self.seed.grid_sizing.first_cell_height_method,
+            user_first_cell_height_m=self.seed.grid_sizing.user_first_cell_height_m,
             verbose=True
         )
         result = calculator.compute()

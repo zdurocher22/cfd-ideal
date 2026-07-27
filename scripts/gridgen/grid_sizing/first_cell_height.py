@@ -7,6 +7,7 @@ Methods:
   - Rogers et al. (AIAA 2002-3191)
   - Chan et al. (AIAA 2002-3191)
   - Atay & Yapici (AIAA 2026-4060) — includes compressibility
+  - User Given — direct specification
 """
 
 import numpy as np
@@ -95,6 +96,8 @@ class FirstCellHeightCalculator:
     Supports multiple methods:
       - Rogers et al. (2002): Simple scaling formula
       - Atay & Yapici (2026): Compressibility-corrected
+      - Direct: Simple uniform y+ approximation
+      - User Given: Direct specification by user
     
     Usage:
     ------
@@ -106,6 +109,15 @@ class FirstCellHeightCalculator:
     )
     result = calc.compute()
     print(result)
+    
+    # Or with user-given value:
+    calc = FirstCellHeightCalculator(
+        freestream=seed.freestream,
+        geometry=seed.geometry,
+        method="user_given",
+        user_first_cell_height_m=1e-4
+    )
+    result = calc.compute()
     """
     
     def __init__(self,
@@ -113,7 +125,8 @@ class FirstCellHeightCalculator:
                  geometry: RAMCGeometry,
                  yplus_target: float = 0.1,
                  wall_temperature_k: float = 270.0,
-                 method: Literal["rogers", "atay_yapici", "direct"] = "atay_yapici",
+                 method: Literal["rogers", "atay_yapici", "direct", "user_given"] = "atay_yapici",
+                 user_first_cell_height_m: Optional[float] = None,
                  air_props: AirProperties = AirProperties(),
                  verbose: bool = True):
         """
@@ -130,7 +143,10 @@ class FirstCellHeightCalculator:
         wall_temperature_k : float
             Isothermal wall temperature [K]
         method : str
-            "rogers" | "atay_yapici" | "direct"
+            "rogers" | "atay_yapici" | "direct" | "user_given"
+        user_first_cell_height_m : float, optional
+            User-specified first cell height in meters.
+            Required if method="user_given"
         air_props : AirProperties
             Physical constants
         verbose : bool
@@ -141,8 +157,20 @@ class FirstCellHeightCalculator:
         self.yplus_target = yplus_target
         self.T_wall = wall_temperature_k
         self.method = method
+        self.user_first_cell_height_m = user_first_cell_height_m
         self.props = air_props
         self.verbose = verbose
+        
+        # Validate user_given method
+        if self.method == "user_given":
+            if user_first_cell_height_m is None:
+                raise ValueError(
+                    "method='user_given' requires user_first_cell_height_m parameter"
+                )
+            if user_first_cell_height_m <= 0:
+                raise ValueError(
+                    f"user_first_cell_height_m must be positive, got {user_first_cell_height_m}"
+                )
         
         # Derived quantities
         self._fs: Optional[FreestreamState] = None
@@ -190,6 +218,8 @@ class FirstCellHeightCalculator:
             self._result = self._method_atay_yapici()
         elif self.method == "direct":
             self._result = self._method_direct()
+        elif self.method == "user_given":
+            self._result = self._method_user_given()
         else:
             raise ValueError(f"Unknown method: {self.method}")
         
@@ -377,6 +407,57 @@ class FirstCellHeightCalculator:
         )
     
     # ─────────────────────────────────────────────────────────────
+    # Method: User Given
+    # ─────────────────────────────────────────────────────────────
+    
+    def _method_user_given(self) -> FirstCellHeightResult:
+        """
+        User-specified first cell height.
+        
+        Simply uses the value provided by the user and computes the
+        resulting y+ for diagnostics.
+        
+        Does NOT perform any calculations or scaling.
+        """
+        fs = self._fs
+        props = self.props
+        
+        # Use user-provided value directly
+        delta_y = self.user_first_cell_height_m
+        
+        # Compute y+ for diagnostics
+        # Need wall properties to back-calculate y+
+        T_inf = fs.temperature_k
+        rho_inf = fs.density(props.gamma, props.R)
+        u_inf = fs.velocity(props.gamma, props.R)
+        mu_inf = sutherland_viscosity(T_inf, props)
+        
+        # Estimate average shear stress
+        tau_avg = 0.002 * (0.5 * rho_inf * u_inf**2)
+        
+        # Wall properties
+        T_wall_ratio = self.T_wall / T_inf
+        rho_wall = rho_inf / T_wall_ratio
+        mu_wall = sutherland_viscosity(self.T_wall, props)
+        
+        # Friction velocity
+        u_tau_avg = np.sqrt(tau_avg / rho_wall)
+        
+        # Compute y+ from user-provided delta_y
+        yplus = (rho_wall * u_tau_avg * delta_y) / mu_wall
+        
+        return FirstCellHeightResult(
+            delta_y_m=delta_y,
+            yplus=yplus,
+            reynolds_x=np.nan,
+            skin_friction_coeff=np.nan,
+            mach_number=fs.mach,
+            temperature_k=T_inf,
+            reference_temperature_ratio=T_wall_ratio,
+            friction_velocity_ms=u_tau_avg,
+        )
+    
+    # ─────────────────────────────────────────────────────────────
     # Diagnostics
     # ─────────────────────────────────────────────────────────────
     
@@ -396,7 +477,11 @@ class FirstCellHeightCalculator:
         print(f"    Pressure:               {fs.pressure_pa:.3e} Pa")
         print(f"    Altitude:               {fs.altitude_m:.1f} m")
         print(f"    Wall Temperature:       {self.T_wall:.1f} K")
-        print(f"    Target y⁺:              {self.yplus_target:.3f}")
+        
+        if self.method != "user_given":
+            print(f"    Target y⁺:              {self.yplus_target:.3f}")
+        else:
+            print(f"    User-specified Δy:      {self.user_first_cell_height_m:.6e} m")
         
         print(f"\n  GEOMETRY")
         print(f"  ───────────────────────────────────────────────────────────")
@@ -406,8 +491,10 @@ class FirstCellHeightCalculator:
         
         print(f"\n  COMPUTED PROPERTIES")
         print(f"  ───────────────────────────────────────────────────────────")
-        print(f"    Reynolds (Re_x):        {result.reynolds_x:.3e}")
-        print(f"    Skin Friction (C_f):    {result.skin_friction_coeff:.6e}")
+        if not np.isnan(result.reynolds_x):
+            print(f"    Reynolds (Re_x):        {result.reynolds_x:.3e}")
+        if not np.isnan(result.skin_friction_coeff):
+            print(f"    Skin Friction (C_f):    {result.skin_friction_coeff:.6e}")
         print(f"    Friction Velocity (u_τ): {result.friction_velocity_ms:.3f} m/s")
         print(f"    Ref. Temp. Ratio:       {result.reference_temperature_ratio:.3f}")
         
@@ -422,16 +509,27 @@ class FirstCellHeightCalculator:
         if self._result is None:
             raise RuntimeError("Call compute() first")
         
-        return {
+        summary = {
             "method": self.method,
             "delta_y_m": float(self._result.delta_y_m),
             "yplus": float(self._result.yplus),
-            "reynolds_x": float(self._result.reynolds_x),
-            "skin_friction_coeff": float(self._result.skin_friction_coeff),
             "mach": float(self._result.mach_number),
             "temperature_k": float(self._result.temperature_k),
             "reference_temp_ratio": float(self._result.reference_temperature_ratio),
             "friction_velocity_ms": float(self._result.friction_velocity_ms),
-            "target_yplus": self.yplus_target,
             "wall_temperature_k": self.T_wall,
         }
+        
+        # Add optional fields if they're not NaN
+        if not np.isnan(self._result.reynolds_x):
+            summary["reynolds_x"] = float(self._result.reynolds_x)
+        if not np.isnan(self._result.skin_friction_coeff):
+            summary["skin_friction_coeff"] = float(self._result.skin_friction_coeff)
+        
+        # Add target y+ for non-user-given methods
+        if self.method != "user_given":
+            summary["target_yplus"] = self.yplus_target
+        else:
+            summary["user_specified_delta_y"] = self.user_first_cell_height_m
+        
+        return summary

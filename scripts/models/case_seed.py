@@ -62,6 +62,7 @@ class GridSizingParameters:
     outer_dim: int = 15
     
     first_cell_height_method: str = "atay_yapici"
+    user_first_cell_height_m: float = 0.001
     target_yplus: float = 0.1
 
 
