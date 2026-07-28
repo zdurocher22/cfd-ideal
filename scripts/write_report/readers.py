@@ -5,7 +5,7 @@ Extract and parse CFD output data (convergence, wall variables, field stats).
 """
 
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple, Any
 import re
 import numpy as np
 import yaml
@@ -99,6 +99,170 @@ class GridMetricsReader:
         except Exception as e:
             print(f'  WARNING: could not read grid metrics: {e}')
             return {}
+
+class SLURMReader:
+    """Read SLURM job output file and extract job metadata (processor count, total time)."""
+    
+    def __init__(self, slurm_file_path: Optional[Path] = None, case_dir: Optional[Path] = None):
+        """
+        Initialize reader.
+        
+        Args:
+            slurm_file_path: Path to slurm-*.out file. If None, auto-discovers from case_dir.
+            case_dir: Directory to search for SLURM files (used if slurm_file_path is None).
+        """
+        if slurm_file_path:
+            self.slurm_file_path = Path(slurm_file_path)
+        elif case_dir:
+            self.slurm_file_path = self._find_latest_slurm_file(Path(case_dir))
+        else:
+            self.slurm_file_path = None
+    
+    @staticmethod
+    def _find_latest_slurm_file(case_dir: Path) -> Optional[Path]:
+        """
+        Find the most recent SLURM output file in case directory.
+        
+        SLURM files are named: slurm-<job_id>.out
+        Returns the file with the highest job_id (most recent).
+        
+        Args:
+            case_dir: Directory to search
+            
+        Returns:
+            Path to most recent SLURM file, or None if no SLURM files found
+        """
+        case_dir = Path(case_dir)
+        
+        if not case_dir.exists():
+            print(f'  WARNING: case directory not found: {case_dir}')
+            return None
+        
+        try:
+            slurm_files = list(case_dir.glob('slurm-*.out'))
+            
+            if not slurm_files:
+                print(f'  WARNING: no SLURM files found in {case_dir}')
+                return None
+            
+            if len(slurm_files) > 1:
+                # Extract job IDs and find the maximum (most recent)
+                def get_job_id(filepath: Path) -> Optional[int]:
+                    """Extract job ID from slurm-<id>.out filename."""
+                    match = re.search(r'slurm-(\d+)\.out', filepath.name)
+                    return int(match.group(1)) if match else None
+                
+                slurm_files_with_ids = [
+                    (f, get_job_id(f)) for f in slurm_files
+                ]
+                slurm_files_with_ids = [
+                    (f, jid) for f, jid in slurm_files_with_ids if jid is not None
+                ]
+                
+                if slurm_files_with_ids:
+                    latest_file = max(slurm_files_with_ids, key=lambda x: x[1])[0]
+                    print(f'  Found {len(slurm_files)} SLURM files; using most recent: {latest_file.name}')
+                    return latest_file
+            
+            return slurm_files[0]
+        
+        except Exception as e:
+            print(f'  WARNING: error searching for SLURM files: {e}')
+            return None
+    
+    def read_processor_count(self) -> Optional[int]:
+        """
+        Extract number of processors from SLURM file header.
+        
+        Searches for pattern: "-- Number of processors      :         <count>"
+        Expected location: ~line 175
+        
+        Returns:
+            Number of processors, or None if not found
+        """
+        if not self.slurm_file_path or not self.slurm_file_path.exists():
+            print(f'  WARNING: SLURM file not found: {self.slurm_file_path}')
+            return None
+        
+        try:
+            with open(self.slurm_file_path, 'r') as f:
+                # Read first 250 lines to find processor count
+                for i, line in enumerate(f):
+                    if i >= 250:  # Stop after header region
+                        break
+                    
+                    if '-- Number of processors' in line:
+                        # Extract number after the colon
+                        parts = line.split(':')
+                        if len(parts) >= 2:
+                            count_str = parts[-1].strip()
+                            try:
+                                return int(count_str)
+                            except ValueError:
+                                return None
+            
+            return None
+        
+        except Exception as e:
+            print(f'  WARNING: could not read processor count from SLURM: {e}')
+            return None
+    
+    def read_total_time(self) -> Optional[Tuple[float, str]]:
+        """
+        Extract US3D total simulation time from SLURM file footer.
+        
+        Searches for pattern: "US3D Total      : Time  <value> <units>"
+        Expected location: near end of file (~line 30,003)
+        
+        Returns:
+            Tuple of (time_value, time_units) or None if not found.
+            Example: (266.38, "secs")
+        """
+        if not self.slurm_file_path or not self.slurm_file_path.exists():
+            print(f'  WARNING: SLURM file not found: {self.slurm_file_path}')
+            return None
+        
+        try:
+            # Get file size to estimate footer location
+            file_size = self.slurm_file_path.stat().st_size
+            
+            # Read last 5000 bytes which should contain the timing block
+            with open(self.slurm_file_path, 'r') as f:
+                # Seek to a position near the end
+                seek_pos = max(0, file_size - 5000)
+                f.seek(seek_pos)
+                footer_text = f.read()
+            
+            # Find "US3D Total" line
+            for line in footer_text.split('\n'):
+                if 'US3D Total' in line and 'Time' in line:
+                    # Parse: "US3D Total      : Time  266.38 secs"
+                    # After "Time" keyword, expect: <value> <units>
+                    match = re.search(r'Time\s+([\d.]+)\s+(\w+)', line)
+                    if match:
+                        time_value = float(match.group(1))
+                        time_units = match.group(2)
+                        return (time_value, time_units)
+            
+            return None
+        
+        except Exception as e:
+            print(f'  WARNING: could not read total time from SLURM: {e}')
+            return None
+    
+    def read_slurm_data(self) -> Dict[str, Any]:
+        """
+        Extract all SLURM metadata.
+        
+        Returns:
+            Dict with keys: num_processors, total_time_value, total_time_units
+        """
+        total_time = self.read_total_time()
+        return {
+            'num_processors': self.read_processor_count(),
+            'total_time_value': total_time[0] if total_time else None,
+            'total_time_units': total_time[1] if total_time else None,
+        }
 
 # ══════════════════════════════════════════════════════════════════════════════
 # CONVERGENCE DATA READER

@@ -1,6 +1,6 @@
 case:
   description: "RAM-C at M=23.9, 30km altitude"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\testing_scaling_downstream"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\vibration2"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -24,7 +24,7 @@ grid_sizing:
   body_nose_spacing: 0.001
   shock_spacing: 0.0001
   downstream_growth_factor_body: 4
-  downstream_growth_factor_shock: 2
+  downstream_growth_factor_shock: 4
   push_ratio: 0.5
   extrusion_angle_deg: 6.0
   lengthwise_dim: 200
@@ -34,7 +34,7 @@ grid_sizing:
 
 physics:
   ivisc: 1                    # 0=inviscid, 1=viscous
-  ivib: 0                     # 0=off
+  ivib: 2                     # 0=off
   ichem: 0                    # 0=off
   itrb: 0                     # 0=laminar
   ivmod: 1                    # 1=Blottner
@@ -44,7 +44,7 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  fvs_path: "C:\\Users\\zduro\\cfd_locl\\cases\\first_test_viscous_c3\\fvs.dat"
+  fvs_path: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\testing_scaling_downstream\\fvs.dat"
   
   important:
     nstop: 20000

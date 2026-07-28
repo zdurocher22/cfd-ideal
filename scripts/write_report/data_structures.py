@@ -143,89 +143,28 @@ class LineProfileResults:
             'variables': list(self.variables.keys()),
         }
 
-
 @dataclass
-class CFDRunResults:
-    """
-    Unified container for all CFD run results.
+class ComputationStats:
+    """SLURM job runtime and computational efficiency metrics."""
+    # From SLURM file
+    num_processors: Optional[int] = None
+    total_time_value: Optional[float] = None
+    total_time_units: Optional[str] = None
     
-    This is the main data structure passed between report generation stages.
-    """
-    
-    # Metadata
-    run_name: str = 'CFD Run'
-    case_dir: Path = field(default_factory=Path)
-    timestamp: datetime = field(default_factory=datetime.now)
-    
-    # Input file
-    input_file_content: Optional[str] = None  # ← ADD THIS
-
-    # Grid information
-    grid_info: Dict[str, Any] = field(default_factory=dict)
-    
-    # Convergence results
-    convergence: ConvergenceResults = field(default_factory=ConvergenceResults)
-    
-    # Wall quantities
-    wall_quantities: WallQuantitiesResults = field(default_factory=WallQuantitiesResults)
-    
-    # Field contours
-    field_contours: FieldContoursResults = field(default_factory=FieldContoursResults)
-
-    # Line profiles
-    line_profiles: LineProfileResults = field(default_factory=LineProfileResults)
-    
-    # Output paths
-    report_output_dir: Optional[Path] = None
+    # Computed metrics
+    core_hours: Optional[float] = None
+    core_hours_per_cell: Optional[float] = None
     
     def to_dict(self) -> Dict:
-        """
-        Convert to serializable dict (excludes matplotlib figure objects).
-
-        Use this for stats.json export.
-        """
+        """Convert to serializable dict."""
         return {
-            'metadata': {
-            'run_name': self.run_name,
-            'case_dir': str(self.case_dir),
-            'timestamp': self.timestamp.isoformat(),
-        },
-        'grid_generation': self.grid_generation.to_dict(),
-        'grid_info': self.grid_info,
-        'convergence': self.convergence.to_dict(),
-        'wall_quantities': self.wall_quantities.to_dict(),
-        'field_contours': self.field_contours.to_dict(),
-        'line_profiles': self.line_profiles.to_dict(),
+            'num_processors': self.num_processors,
+            'total_time_value': self.total_time_value,
+            'total_time_units': self.total_time_units,
+            'core_hours': self.core_hours,
+            'core_hours_per_cell': self.core_hours_per_cell,
         }
-    
-    def save_stats_json(self, output_path: Path):
-        """
-        Export results to JSON file for later comparison/analysis.
-        
-        Args:
-            output_path: Where to save stats.json
-        """
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        
-        with open(output_path, 'w') as f:
-            json.dump(self.to_dict(), f, indent=2)
-        
-        print(f'Saved stats to: {output_path}')
-    
-    @classmethod
-    def load_stats_json(cls, json_path: Path) -> Dict:
-        """
-        Load stats.json from a previous run (for comparisons).
-        
-        Args:
-            json_path: Path to stats.json
-            
-        Returns:
-            Dict with deserialized stats
-        """
-        with open(json_path) as f:
-            return json.load(f)
-        
+
 @dataclass
 class GridGenerationDetails:
     """Grid generation seed values and quality metrics."""
@@ -261,3 +200,88 @@ class GridGenerationDetails:
                 'max_aspect_ratio': self.max_aspect_ratio,
             }
         }
+
+@dataclass
+class CFDRunResults:
+    """
+    Unified container for all CFD run results.
+    
+    This is the main data structure passed between report generation stages.
+    """
+    
+    # Metadata
+    run_name: str = 'CFD Run'
+    case_dir: Path = field(default_factory=Path)
+    timestamp: datetime = field(default_factory=datetime.now)
+    
+    # Input file
+    input_file_content: Optional[str] = None  # ← ADD THIS
+
+    # Grid information
+    grid_info: Dict[str, Any] = field(default_factory=dict)
+    grid_generation: GridGenerationDetails = field(default_factory=GridGenerationDetails)  # ← ADD THIS
+    comp_stats: ComputationStats = field(default_factory=ComputationStats)
+    
+    # Convergence results
+    convergence: ConvergenceResults = field(default_factory=ConvergenceResults)
+    
+    # Wall quantities
+    wall_quantities: WallQuantitiesResults = field(default_factory=WallQuantitiesResults)
+    
+    # Field contours
+    field_contours: FieldContoursResults = field(default_factory=FieldContoursResults)
+
+    # Line profiles
+    line_profiles: LineProfileResults = field(default_factory=LineProfileResults)
+    
+    # Output paths
+    report_output_dir: Optional[Path] = None
+    
+    def to_dict(self) -> Dict:
+        """
+        Convert to serializable dict (excludes matplotlib figure objects).
+
+        Use this for stats.json export.
+        """
+        return {
+            'metadata': {
+            'run_name': self.run_name,
+            'case_dir': str(self.case_dir),
+            'timestamp': self.timestamp.isoformat(),
+        },
+        'grid_generation': self.grid_generation.to_dict(),
+        'comp_stats': self.comp_stats.to_dict(),
+        'grid_info': self.grid_info,
+        'convergence': self.convergence.to_dict(),
+        'wall_quantities': self.wall_quantities.to_dict(),
+        'field_contours': self.field_contours.to_dict(),
+        'line_profiles': self.line_profiles.to_dict(),
+        }
+    
+    def save_stats_json(self, output_path: Path):
+        """
+        Export results to JSON file for later comparison/analysis.
+        
+        Args:
+            output_path: Where to save stats.json
+        """
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        with open(output_path, 'w') as f:
+            json.dump(self.to_dict(), f, indent=2)
+        
+        print(f'Saved stats to: {output_path}')
+    
+    @classmethod
+    def load_stats_json(cls, json_path: Path) -> Dict:
+        """
+        Load stats.json from a previous run (for comparisons).
+        
+        Args:
+            json_path: Path to stats.json
+            
+        Returns:
+            Dict with deserialized stats
+        """
+        with open(json_path) as f:
+            return json.load(f)

@@ -340,12 +340,15 @@ All source files and processed data are available in the case directory.
     def add_grid_generation_section(self):
         """Add grid generation details (seed values and quality metrics)."""
         grid = self.results.grid_generation
+        comp = self.results.comp_stats
         
         # Check if any data exists
         if not any([grid.inner_layers, grid.outer_layers, grid.flowwise_points,
                     grid.nose_spacing, grid.shock_spacing, grid.target_yplus,
                     grid.total_cells, grid.max_equiangle_skewness,
-                    grid.max_area_ratio, grid.max_aspect_ratio]):
+                    grid.max_area_ratio, grid.max_aspect_ratio,
+                    comp.num_processors, comp.total_time_value,
+                    comp.core_hours, comp.core_hours_per_cell]):
             return
         
         self._add_markdown('## Grid Generation')
@@ -375,12 +378,15 @@ All source files and processed data are available in the case directory.
                 html_seed += '</table>'
                 self._add_markdown(html_seed)
         
-        # Quality metrics table
+        # Computation stats table (renamed from "Grid Quality Metrics")
         if any([grid.total_cells, grid.max_equiangle_skewness,
-                grid.max_area_ratio, grid.max_aspect_ratio]):
-            self._add_markdown('### Grid Quality Metrics')
+                grid.max_area_ratio, grid.max_aspect_ratio,
+                comp.num_processors, comp.total_time_value,
+                comp.core_hours, comp.core_hours_per_cell]):
+            self._add_markdown('### Computation Stats')
             
             rows = []
+            # Grid quality metrics
             if grid.total_cells is not None:
                 rows.append(f'<tr><td>Total Cells</td><td style="text-align:right">{grid.total_cells:,}</td></tr>')
             if grid.max_equiangle_skewness is not None:
@@ -389,6 +395,16 @@ All source files and processed data are available in the case directory.
                 rows.append(f'<tr><td>Max Area Ratio</td><td style="text-align:right">{grid.max_area_ratio:.2f}</td></tr>')
             if grid.max_aspect_ratio is not None:
                 rows.append(f'<tr><td>Max Aspect Ratio</td><td style="text-align:right">{grid.max_aspect_ratio:.1f}</td></tr>')
+            
+            # SLURM runtime metrics
+            if comp.total_time_value is not None and comp.total_time_units:
+                rows.append(f'<tr><td>US3D Total Time</td><td style="text-align:right">{comp.total_time_value} {comp.total_time_units}</td></tr>')
+            if comp.num_processors is not None:
+                rows.append(f'<tr><td>Number of Processors</td><td style="text-align:right">{comp.num_processors}</td></tr>')
+            if comp.core_hours is not None:
+                rows.append(f'<tr><td>Core Hours</td><td style="text-align:right">{comp.core_hours:.4f}</td></tr>')
+            if comp.core_hours_per_cell is not None:
+                rows.append(f'<tr><td>Core Hours per Cell</td><td style="text-align:right">{comp.core_hours_per_cell:.6e}</td></tr>')
             
             if rows:
                 html_metrics = '<table style="font-size:11px; line-height:1.2; border-collapse:collapse; margin:5px 0;"><tr style="background-color:#f0f0f0;"><th style="border:1px solid #ddd; padding:2px 5px; text-align:left;">Metric</th><th style="border:1px solid #ddd; padding:2px 5px;">Value</th></tr>'

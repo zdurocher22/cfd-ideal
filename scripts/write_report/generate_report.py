@@ -29,7 +29,7 @@ from readers import (
 from plot_convergence import generate_convergence_plots
 from plot_wvars import plot_wall_variables, compute_wall_statistics
 from tecplot_runner import TecplotBatchRunner
-from data_structures import CFDRunResults, FieldContourPlot, FieldContoursResults, GridGenerationDetails, LineProfileResults  
+from data_structures import CFDRunResults, FieldContourPlot, FieldContoursResults, GridGenerationDetails, LineProfileResults, ComputationStats
 from notebook_builder import NotebookBuilder
 
 
@@ -118,6 +118,62 @@ def main():
     
     except Exception as e:
         print(f'  WARNING: could not read grid details: {e}')
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # STEP 1.7: Read SLURM job metadata
+    # ══════════════════════════════════════════════════════════════════════════
+    
+    print('Reading SLURM job metadata...')
+    try:
+        from readers import SLURMReader
+        
+        # Try to get SLURM file path from config, otherwise auto-discover
+        slurm_path = config.get('files', 'slurm_path')
+        
+        if slurm_path:
+            slurm_reader = SLURMReader(slurm_file_path=Path(slurm_path))
+        else:
+            # Auto-discover from case directory
+            slurm_reader = SLURMReader(case_dir=case_dir)
+        
+        slurm_data = slurm_reader.read_slurm_data()
+        
+        # Extract values
+        num_procs = slurm_data.get('num_processors')
+        total_time_val = slurm_data.get('total_time_value')
+        total_time_units = slurm_data.get('total_time_units')
+        
+        if num_procs and total_time_val:
+            # Convert total time to seconds for core-hour calculation
+            time_seconds = total_time_val
+            if total_time_units and total_time_units.lower() == 'mins':
+                time_seconds = total_time_val * 60
+            elif total_time_units and total_time_units.lower() == 'hours':
+                time_seconds = total_time_val * 3600
+            
+            # Calculate core hours
+            core_seconds = num_procs * time_seconds
+            core_hours = core_seconds / 3600
+            
+            # Calculate core hours per cell
+            total_cells = results.grid_generation.total_cells
+            core_hours_per_cell = core_hours / total_cells if total_cells else None
+            
+            # Store in results
+            results.comp_stats = ComputationStats(
+                num_processors=num_procs,
+                total_time_value=total_time_val,
+                total_time_units=total_time_units,
+                core_hours=core_hours,
+                core_hours_per_cell=core_hours_per_cell,
+            )
+            
+            print(f'  SLURM data loaded: {num_procs} procs, {total_time_val} {total_time_units}')
+        else:
+            print('  WARNING: could not extract processor count or total time from SLURM')
+    
+    except Exception as e:
+        print(f'  WARNING: could not read SLURM data: {e}')
 
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 2: Read convergence data
