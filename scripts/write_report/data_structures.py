@@ -219,7 +219,7 @@ class CFDRunResults:
 
     # Grid information
     grid_info: Dict[str, Any] = field(default_factory=dict)
-    grid_generation: GridGenerationDetails = field(default_factory=GridGenerationDetails)  # ← ADD THIS
+    grid_generation: GridGenerationDetails = field(default_factory=GridGenerationDetails)
     comp_stats: ComputationStats = field(default_factory=ComputationStats)
     
     # Convergence results

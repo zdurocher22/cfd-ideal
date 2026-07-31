@@ -646,7 +646,294 @@ class FieldStatsExtractor:
             )
         
         return results
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# FVS READER FOR CELLS IN BL PLOT
+# ══════════════════════════════════════════════════════════════════════════════
+
+class FVSInnerDomainReader:
+    """
+    Read FVS (Tecplot ASCII BLOCK format) and organize inner domain z=0 data.
     
+    Extracts x and y coordinates, organizes into rectangular grids,
+    and calculates perpendicular distance from each node to the wall.
+    """
+    
+    def __init__(self, fvs_path: Path):
+        """
+        Initialize reader.
+        
+        Args:
+            fvs_path: Path to fvs.dat file
+        """
+        self.fvs_path = Path(fvs_path)
+    
+    def _parse_fvs_header(self) -> int:
+        """
+        Extract N (total number of nodes) from Tecplot ZONE line.
+        
+        Expected format: ZONE N=25600, E=12537, T="...", VARLOCATION=...
+        
+        Returns:
+            Total number of nodes in the inner domain
+        """
+        if not self.fvs_path.exists():
+            raise FileNotFoundError(f'{self.fvs_path} not found')
+        
+        with open(self.fvs_path, 'r') as f:
+            for line in f:
+                if 'ZONE' in line.upper():
+                    # Extract N=<value>
+                    match = re.search(r'\bN\s*=\s*(\d+)', line, re.IGNORECASE)
+                    if match:
+                        n_nodes = int(match.group(1))
+                        print(f'  FVS file: N={n_nodes}')
+                        return n_nodes
+                    break
+        
+        raise ValueError(f'Could not find ZONE N= in {self.fvs_path}')
+    
+    def _calculate_grid_dimensions(self, n_x: int, n_y: int) -> Dict[str, int]:
+        """
+        Calculate derived grid dimensions.
+        
+        Perimeter is: 2*n_x + 2*(n_y - 2)  [corner points counted once]
+        Interior layers: n_y - 2
+        Points per interior layer: n_x - 2
+        Total interior points: (n_y - 2) * (n_x - 2)
+        
+        Args:
+            n_x: Flowwise points
+            n_y: Spanwise points
+            
+        Returns:
+            Dict with calculated dimensions
+        """
+        n_perimeter = 2 * n_x + 2 * (n_y - 2)
+        n_interior_layers = n_y - 2
+        n_interior_per_layer = n_x - 2
+        n_interior_total = n_interior_layers * n_interior_per_layer
+        n_inner_domain = n_perimeter + n_interior_total
+        
+        dims = {
+            'n_perimeter': n_perimeter,
+            'n_interior_layers': n_interior_layers,
+            'n_interior_per_layer': n_interior_per_layer,
+            'n_interior_total': n_interior_total,
+            'n_inner_domain': n_inner_domain,
+        }
+        
+        print(f'  Grid dimensions: {n_x} × {n_y}')
+        print(f'    Perimeter points: {n_perimeter}')
+        print(f'    Interior layers: {n_interior_layers}')
+        print(f'    Points per layer: {n_interior_per_layer}')
+        print(f'    Total inner domain: {n_inner_domain}')
+        
+        return dims
+    
+    def _extract_coordinates(self, n_nodes: int) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Extract x and y coordinate arrays from FVS data section.
+        
+        Tecplot BLOCK format stores all x values, then all y values, then all z values.
+        x-data: indices [0 : n_nodes]
+        y-data: indices [n_nodes : 2*n_nodes]
+        
+        Args:
+            n_nodes: Total number of nodes (from header)
+            
+        Returns:
+            Tuple of (x_flat, y_flat) arrays, each of shape (n_nodes,)
+        """
+        if not self.fvs_path.exists():
+            raise FileNotFoundError(f'{self.fvs_path} not found')
+        
+        print(f'\n  Reading FVS file: {self.fvs_path}...')
+        
+        with open(self.fvs_path, 'r') as f:
+            lines = f.readlines()
+        
+        # Find data section (after SOLUTIONTIME line)
+        data_start = 0
+        for i, line in enumerate(lines):
+            if 'SOLUTIONTIME' in line.upper():
+                data_start = i + 1
+                break
+        
+        # Flatten all tokens after header
+        tokens = ' '.join(lines[data_start:]).split()
+        data_array = np.array([float(t) for t in tokens])
+        
+        # Extract x and y
+        x_flat = data_array[0:n_nodes]
+        y_flat = data_array[n_nodes:2*n_nodes]
+        
+        print(f'  Extracted {len(x_flat)} x values')
+        print(f'  Extracted {len(y_flat)} y values')
+        print(f'  X range: [{x_flat.min():.6f}, {x_flat.max():.6f}]')
+        print(f'  Y range: [{y_flat.min():.6e}, {y_flat.max():.6e}]')
+        
+        return x_flat, y_flat
+    
+    def _organize_inner_domain_z0(self, x_flat: np.ndarray, y_flat: np.ndarray,
+                                  n_x: int, n_y: int, dims: Dict) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Organize flat inner domain data into rectangular grid arrays.
+        
+        Perimeter ordering (clockwise):
+          [0:n_x] = wall (y=0, x from 199→0)
+          [n_x : n_x+(n_y-2)] = left (x=0, y from 1→n_y-2)
+          [n_x+(n_y-2) : 2*n_x+(n_y-2)] = shock (y=n_y-1, x from 0→n_x-1)
+          [2*n_x+(n_y-2) : 2*n_x+2*(n_y-2)] = right (x=n_x-1, y from n_y-2→1)
+        
+        Interior: Organized in layers from y=1 to y=n_y-2
+        
+        Args:
+            x_flat: Flattened x coordinates
+            y_flat: Flattened y coordinates
+            n_x: Flowwise points
+            n_y: Spanwise points
+            dims: Dict from _calculate_grid_dimensions()
+            
+        Returns:
+            Tuple of (x_grid, y_grid) arrays, each of shape (n_x, n_y)
+        """
+        n_perimeter = dims['n_perimeter']
+        n_interior_per_layer = dims['n_interior_per_layer']
+        
+        # Split perimeter and interior
+        x_perimeter = x_flat[:n_perimeter]
+        x_interior_flat = x_flat[n_perimeter:]
+        
+        y_perimeter = y_flat[:n_perimeter]
+        y_interior_flat = y_flat[n_perimeter:]
+        
+        # Initialize grid
+        x_grid = np.zeros((n_x, n_y))
+        y_grid = np.zeros((n_x, n_y))
+        
+        print(f'\n  Filling grid from perimeter...')
+        
+        # Perimeter section boundaries
+        wall_end = n_x
+        left_end = wall_end + (n_y - 2)
+        shock_end = left_end + n_x
+        right_end = shock_end + (n_y - 2)
+        
+        # Wall (y=0): x goes from n_x-1 down to 0
+        x_grid[n_x-1::-1, 0] = x_perimeter[0:wall_end]
+        y_grid[n_x-1::-1, 0] = y_perimeter[0:wall_end]
+        
+        # Left (x=0): y goes from 1 to n_y-2
+        x_grid[0, 1:n_y-1] = x_perimeter[wall_end:left_end]
+        y_grid[0, 1:n_y-1] = y_perimeter[wall_end:left_end]
+        
+        # Shock (y=n_y-1): x goes from 0 to n_x-1
+        x_grid[0:n_x, n_y-1] = x_perimeter[left_end:shock_end]
+        y_grid[0:n_x, n_y-1] = y_perimeter[left_end:shock_end]
+        
+        # Right (x=n_x-1): y goes from n_y-2 down to 1
+        x_grid[n_x-1, n_y-2:0:-1] = x_perimeter[shock_end:right_end]
+        y_grid[n_x-1, n_y-2:0:-1] = y_perimeter[shock_end:right_end]
+        
+        # Interior layers (fill in reverse x order)
+        print(f'  Filling {dims["n_interior_layers"]} interior layers...')
+        for j in range(1, n_y - 1):  # j = 1 to n_y-2
+            layer_idx = (j - 1) * n_interior_per_layer
+            # Reverse to match grid x ordering
+            x_grid[1:n_x-1, j] = x_interior_flat[layer_idx:layer_idx + n_interior_per_layer][::-1]
+            y_grid[1:n_x-1, j] = y_interior_flat[layer_idx:layer_idx + n_interior_per_layer][::-1]
+        
+        print(f'  Grid filled successfully')
+        print(f'  X grid range: [{x_grid.min():.6f}, {x_grid.max():.6f}]')
+        print(f'  Y grid range: [{y_grid.min():.6e}, {y_grid.max():.6e}]')
+        
+        return x_grid, y_grid
+    
+    def _calculate_distance_from_wall(self, x_grid: np.ndarray, y_grid: np.ndarray,
+                                     n_x: int, n_y: int) -> np.ndarray:
+        """
+        Calculate perpendicular distance from each grid node to its wall node.
+        
+        For each i-index (flowwise position), the wall node is at [i, 0].
+        Distance is computed as: sqrt((x[i,j] - x[i,0])^2 + (y[i,j] - y[i,0])^2)
+        
+        Args:
+            x_grid: X coordinates (n_x, n_y)
+            y_grid: Y coordinates (n_x, n_y)
+            n_x: Flowwise points
+            n_y: Spanwise points
+            
+        Returns:
+            distance_from_wall array of shape (n_x, n_y)
+        """
+        print(f'\n  Calculating distance from wall...')
+        
+        distance_from_wall = np.zeros((n_x, n_y))
+        
+        for i in range(n_x):
+            wall_x = x_grid[i, 0]
+            wall_y = y_grid[i, 0]
+            
+            for j in range(n_y):
+                dx = x_grid[i, j] - wall_x
+                dy = y_grid[i, j] - wall_y
+                distance_from_wall[i, j] = np.sqrt(dx**2 + dy**2)
+        
+        print(f'  Distance from wall:')
+        print(f'    Min: {distance_from_wall.min():.6e}')
+        print(f'    Max: {distance_from_wall.max():.6e}')
+        print(f'    Wall (j=0): {distance_from_wall[:5, 0]} (should be ~0)')
+        
+        return distance_from_wall
+    
+    def read_and_organize(self, n_x: int, n_y: int) -> Dict[str, Any]:
+        """
+        Main method: read FVS file and organize inner domain z=0 data.
+        
+        Args:
+            n_x: Flowwise points (lengthwise_dim from config)
+            n_y: Spanwise points (shock_to_body_points from config)
+            
+        Returns:
+            Dict with keys:
+                'x_grid': (n_x, n_y) array of x coordinates
+                'y_grid': (n_x, n_y) array of y coordinates
+                'distance_from_wall': (n_x, n_y) array of distances
+                'n_x': n_x (for reference)
+                'n_y': n_y (for reference)
+        """
+        print(f'\n{"="*60}')
+        print('READING FVS INNER DOMAIN')
+        print(f'{"="*60}')
+        
+        # Step 1: Parse header to get N
+        n_nodes = self._parse_fvs_header()
+        
+        # Step 2: Calculate dimensions
+        dims = self._calculate_grid_dimensions(n_x, n_y)
+        
+        # Step 3: Extract coordinates
+        x_flat, y_flat = self._extract_coordinates(n_nodes)
+        
+        # Step 4: Organize into grids
+        x_grid, y_grid = self._organize_inner_domain_z0(x_flat, y_flat, n_x, n_y, dims)
+        
+        # Step 5: Calculate distance from wall
+        distance_from_wall = self._calculate_distance_from_wall(x_grid, y_grid, n_x, n_y)
+        
+        print(f'\n{"="*60}')
+        print('FVS READING COMPLETE')
+        print(f'{"="*60}\n')
+        
+        return {
+            'x_grid': x_grid,
+            'y_grid': y_grid,
+            'distance_from_wall': distance_from_wall,
+            'n_x': n_x,
+            'n_y': n_y,
+        }
 
 # ══════════════════════════════════════════════════════════════════════════════
 # INPUT FILE READER
