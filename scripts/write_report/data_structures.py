@@ -178,6 +178,9 @@ class GridGenerationDetails:
     nose_spacing: Optional[float] = None
     shock_spacing: Optional[float] = None
     target_yplus: Optional[float] = None
+    downstream_growth_factor_body: Optional[float] = None
+    downstream_growth_factor_shock: Optional[float] = None
+    first_cell_height: Optional[float] = None
     
     # Quality metrics (from grid_metrics.json)
     total_cells: Optional[int] = None
@@ -195,6 +198,9 @@ class GridGenerationDetails:
                 'nose_spacing': self.nose_spacing,
                 'shock_spacing': self.shock_spacing,
                 'target_yplus': self.target_yplus,
+                'downstream_growth_factor_body': self.downstream_growth_factor_body,
+                'downstream_growth_factor_shock': self.downstream_growth_factor_shock,
+                'first_cell_height': self.first_cell_height,
             },
             'quality_metrics': {
                 'total_cells': self.total_cells,

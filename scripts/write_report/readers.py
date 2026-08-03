@@ -52,6 +52,9 @@ class CaseSeedReader:
                 'nose_spacing': grid_sizing.get('body_nose_spacing'),
                 'shock_spacing': grid_sizing.get('shock_spacing'),
                 'target_yplus': grid_sizing.get('target_yplus'),
+                'downstream_growth_factor_body': grid_sizing.get('downstream_growth_factor_body'),
+                'downstream_growth_factor_shock': grid_sizing.get('downstream_growth_factor_shock'),
+                'first_cell_height': grid_sizing.get('user_first_cell_height_m'),
             }
         
         except Exception as e:

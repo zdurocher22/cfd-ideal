@@ -355,7 +355,8 @@ All source files and processed data are available in the case directory.
         
         # Seed values table
         if any([grid.inner_layers, grid.outer_layers, grid.flowwise_points,
-                grid.nose_spacing, grid.shock_spacing, grid.target_yplus]):
+                grid.nose_spacing, grid.shock_spacing, grid.target_yplus,
+                grid.downstream_growth_factor_body, grid.downstream_growth_factor_shock, grid.first_cell_height]):
             self._add_markdown('### Mesh Seed Parameters')
             
             rows = []
@@ -369,8 +370,14 @@ All source files and processed data are available in the case directory.
                 rows.append(f'<tr><td>Nose Spacing</td><td style="text-align:right">{grid.nose_spacing:.3e}</td></tr>')
             if grid.shock_spacing is not None:
                 rows.append(f'<tr><td>Shock Spacing</td><td style="text-align:right">{grid.shock_spacing:.3e}</td></tr>')
-            if grid.target_yplus is not None:
-                rows.append(f'<tr><td>Target y+</td><td style="text-align:right">{grid.target_yplus:.3e}</td></tr>')
+            # if grid.target_yplus is not None:
+            #     rows.append(f'<tr><td>Target y+</td><td style="text-align:right">{grid.target_yplus:.3e}</td></tr>')
+            if grid.downstream_growth_factor_body is not None:  # ADD
+                rows.append(f'<tr><td>Downstream Body Scaling</td><td style="text-align:right">{grid.downstream_growth_factor_body:.3e}</td></tr>')
+            if grid.downstream_growth_factor_shock is not None:  # ADD
+                rows.append(f'<tr><td>Downstream Shock Scaling</td><td style="text-align:right">{grid.downstream_growth_factor_shock:.3e}</td></tr>')
+            if grid.first_cell_height is not None:  # ADD (replace target_yplus)
+                rows.append(f'<tr><td>First Cell Height</td><td style="text-align:right">{grid.first_cell_height:.3e}</td></tr>')
             
             if rows:
                 html_seed = '<table style="font-size:11px; line-height:1.2; border-collapse:collapse; margin:5px 0;"><tr style="background-color:#f0f0f0;"><th style="border:1px solid #ddd; padding:2px 5px; text-align:left;">Parameter</th><th style="border:1px solid #ddd; padding:2px 5px;">Value</th></tr>'
