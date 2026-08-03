@@ -71,6 +71,9 @@ class WallQuantitiesResults:
     figures: Dict[str, Any] = field(default_factory=dict)
     
     n_points: int = 0
+
+    bl_node_counts: Optional[np.ndarray] = None
+    wall_x_coords: Optional[np.ndarray] = None
     
     def to_dict(self):
         """Convert to serializable dict."""

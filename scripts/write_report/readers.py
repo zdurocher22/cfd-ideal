@@ -936,6 +936,59 @@ class FVSInnerDomainReader:
         }
 
 # ══════════════════════════════════════════════════════════════════════════════
+# COUNT NODES IN BL
+# ══════════════════════════════════════════════════════════════════════════════
+
+def count_nodes_in_BL(distance_from_wall: np.ndarray, BLTs: np.ndarray, 
+                      n_x: int) -> np.ndarray:
+    """
+    Count nodes in boundary layer at each wall x position.
+    
+    For each flowwise position (i-index), count how many spanwise nodes (j-index)
+    are within the boundary layer thickness (distance_from_wall < BLT).
+    
+    Assumes monotonic increase of distance from wall in spanwise direction
+    (once we exit BL, we stay outside).
+    
+    Args:
+        distance_from_wall: (n_x, n_y) array of distances from wall
+        BLTs: (n_x,) array of boundary layer thickness at each wall x position
+        n_x: Number of flowwise points
+        
+    Returns:
+        nodes_per_wall_x: (n_x,) array of node count in BL at each wall position
+    """
+    n_y = distance_from_wall.shape[1]
+    nodes_per_wall_x = np.zeros(n_x, dtype=int)
+    
+    print(f'\n{"="*60}')
+    print('COUNTING NODES IN BOUNDARY LAYER')
+    print(f'{"="*60}')
+    
+    # For each wall x position
+    for i in range(n_x):
+        blt = BLTs[i]
+        
+        # Count how many nodes in spanwise direction are within BL
+        count = 0
+        for j in range(n_y):
+            if distance_from_wall[i, j] < blt:
+                count += 1
+            else:
+                break  # Stop counting once outside BL (monotonic assumption)
+        
+        nodes_per_wall_x[i] = count
+    
+    print(f'\nNodes in BL:')
+    print(f'  Min: {nodes_per_wall_x.min()}')
+    print(f'  Max: {nodes_per_wall_x.max()}')
+    print(f'  Mean: {nodes_per_wall_x.mean():.2f}')
+    print(f'  Std: {nodes_per_wall_x.std():.2f}')
+    print(f'\n{"="*60}\n')
+    
+    return nodes_per_wall_x
+
+# ══════════════════════════════════════════════════════════════════════════════
 # INPUT FILE READER
 # ══════════════════════════════════════════════════════════════════════════════
 

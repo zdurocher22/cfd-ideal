@@ -11,6 +11,7 @@ If no config file specified, looks for config.yaml in current directory.
 
 import sys
 import io
+import numpy as np
 
 # Fix Windows Unicode encoding
 if sys.platform.startswith('win'):
@@ -24,7 +25,7 @@ from datetime import datetime
 # Import our modules
 from config import ConfigLoader
 from readers import (
-    ConvergenceReader, WallVariablesReader, FieldStatsExtractor, InputFileReader, CaseSeedReader, GridMetricsReader
+    ConvergenceReader, WallVariablesReader, FieldStatsExtractor, InputFileReader, CaseSeedReader, GridMetricsReader, FVSInnerDomainReader, count_nodes_in_BL
 )
 from plot_convergence import generate_convergence_plots
 from plot_wvars import plot_wall_variables, compute_wall_statistics
@@ -197,7 +198,8 @@ def main():
         
     except Exception as e:
         print(f'  WARNING: could not read convergence data: {e}')
-    
+
+
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 3: Read wall variables
     # ══════════════════════════════════════════════════════════════════════════
@@ -228,6 +230,94 @@ def main():
         
         results.wall_quantities.n_points = wall_data['x_cell'].shape[0]
         
+        # ──────────────────────────────────────────────────────────────────────
+        # NEW: Extract boundary layer thickness (BLT/delta) from wvars
+        # ──────────────────────────────────────────────────────────────────────
+        
+        print('  Extracting boundary layer thickness from wvars...')
+        try:
+            n_x = results.grid_generation.flowwise_points
+            n_y = results.grid_generation.inner_layers
+            
+            if 'delta' in wall_data:
+                # BLT from wvars (199 cell-centered values)
+                BLTs_cells = wall_data['delta']
+                
+                # Extend from 199 cells to 200 nodes by repeating last value
+                BLTs = np.append(BLTs_cells, BLTs_cells[-1])
+                
+                print(f'  Extracted {len(BLTs)} BLT values (extended from {len(BLTs_cells)} cells)')
+                print(f'    Range: [{BLTs.min():.3e}, {BLTs.max():.3e}]')
+            else:
+                print('  WARNING: delta (BLT) not found in wvars')
+                BLTs = None
+        
+        except Exception as e:
+            print(f'  WARNING: could not extract BLT: {e}')
+            BLTs = None
+        
+        # ──────────────────────────────────────────────────────────────────────
+        # NEW: Read FVS inner domain and count boundary layer nodes
+        # ──────────────────────────────────────────────────────────────────────
+        
+        print('  Reading FVS inner domain data...')
+        try:
+            fvs_path = config.resolve_file_path('fvs_path')
+            n_x = results.grid_generation.flowwise_points
+            n_y = results.grid_generation.inner_layers
+            
+            if fvs_path.exists() and n_x and n_y and BLTs is not None:
+                # Read and organize FVS data
+                fvs_reader = FVSInnerDomainReader(fvs_path)
+                fvs_data = fvs_reader.read_and_organize(n_x=n_x, n_y=n_y)
+                
+                # Count nodes in boundary layer
+                print('  Counting nodes in boundary layer...')
+                bl_node_counts = count_nodes_in_BL(
+                    distance_from_wall=fvs_data['distance_from_wall'],
+                    BLTs=BLTs,
+                    n_x=n_x
+                )
+                
+                # Store in results
+                results.wall_quantities.bl_node_counts = bl_node_counts
+                results.wall_quantities.wall_x_coords = fvs_data['x_grid'][:, 0]
+                
+                # Add to wall_data for plotting
+                # Extend x_cell from (n_x-1) to n_x to match bl_node_counts (node-based)
+                n_wall_cells = len(wall_data['x_cell'])  # Should be n_x - 1
+                n_wall_nodes = n_x
+                
+                x_cell_extended = np.append(wall_data['x_cell'], wall_data['x_cell'][-1])
+                wall_data['x_cell'] = x_cell_extended
+                
+                # Extend ALL cell-centered variables from (n_x-1) to n_x values
+                # These include: p, t, qw, tauw, yplus, delta, disp, momt, etc.
+                for varname in wall_data.keys():
+                    if varname != 'x_cell' and isinstance(wall_data[varname], np.ndarray):
+                        if len(wall_data[varname]) == n_wall_cells:
+                            # Extend by repeating last value
+                            wall_data[varname] = np.append(wall_data[varname], wall_data[varname][-1])
+                
+                # Add bl_node_counts (already n_x values)
+                wall_data['bl_node_counts'] = bl_node_counts
+                
+                # Re-generate wall variable plots to include BL node count
+                print('  Re-generating wall variable plots with BL data...')
+                results.wall_quantities.figures = plot_wall_variables(wall_data)
+            else:
+                missing = []
+                if not fvs_path.exists():
+                    missing.append('fvs_path')
+                if not n_x or not n_y:
+                    missing.append('flowwise_points/shock_to_body_points')
+                if BLTs is None:
+                    missing.append('BLT data')
+                print(f'  WARNING: skipping BL node count: missing {", ".join(missing)}')
+        
+        except Exception as e:
+            print(f'  WARNING: could not read FVS data or count BL nodes: {e}')
+    
     except Exception as e:
         print(f'  WARNING: could not read wall variables: {e}')
     

@@ -715,6 +715,20 @@ class PointwiseGridBuilder:
 
             solver.run(2*self.seed.grid_sizing.lengthwise_dim)
 
+        with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
+            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingBlend", 20, edge=1)
+        
+        with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
+            self.domains['inner'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=1)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=2)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=3)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=4)
+        with self.pw.Application.begin("EllipticSolver", (self.domains['outer'])) as solver:
+            self.domains['outer'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=1)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=2)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=3)
+            self.domains['outer'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=4)
+
 
         with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
             # fix points in place to allow edge angle blending to work

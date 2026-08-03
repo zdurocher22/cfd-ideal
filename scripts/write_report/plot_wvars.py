@@ -107,8 +107,21 @@ def plot_wall_variables(data: Dict[str, np.ndarray]) -> Dict[str, plt.Figure]:
         fig.subplots_adjust(hspace=0.25, wspace=0.25)
         plt.tight_layout()
         figures['yplus'] = fig
+
+
+    # ── Figure 3: Boundary Layer Node Count ────────────────────────────────────
+    if 'bl_node_counts' in data:
+        fig, ax = plt.subplots(figsize=(10, 2))
+        ax.plot(x, data['bl_node_counts'], color='tab:brown', lw=1.5, marker='o', markersize=3)
+        ax.set_xlabel('x  (m)')
+        ax.set_ylabel(get_ylabel('bl_node_counts'))
+        ax.set_ylim(bottom=0)
+        ax.grid(True, alpha=0.3)
+        fig.subplots_adjust(hspace=0.25, wspace=0.25)
+        plt.tight_layout()
+        figures['bl_node_counts'] = fig
     
-    # ── Figure 3: Boundary Layer Thicknesses ───────────────────────────────────
+    # ── Figure 4: Boundary Layer Thicknesses ───────────────────────────────────
     fig4 = _stacked_subplots(
         [('delta', 'tab:blue'),
          ('disp', 'tab:orange'),

@@ -44,6 +44,7 @@ VARIABLE_METADATA = {
     'disp':   ('Displacement Thickness',      'm'),
     'momt':   ('Momentum Thickness',          'm'),
     'vmedge': ('BL Edge Velocity',            'm/s'),
+    'bl_node_counts': ('Number of Nodes in Boundary Layer', '-'),
 }
 
 
