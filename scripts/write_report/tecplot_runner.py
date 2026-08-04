@@ -605,20 +605,17 @@ class TecplotBatchRunner:
             tp.active_frame().plot().streamtraces.timing.reset_delta()
             tp.active_frame().plot().streamtraces.rod_ribbon.width = 0.00625103
             tp.active_frame().plot().show_streamtraces = True
-            
-            # Add streamtraces with hardcoded seed points
-            seed_points = [
-                [1.28507, 0.584339, 0],
-                [1.28532, 0.501917, 0],
-                [1.28558, 0.419496, 0],
-                [1.28584, 0.337074, 0],
-            ]
-            
-            for seed_point in seed_points:
-                tp.active_frame().plot().streamtraces.add(
-                    seed_point=seed_point,
-                    stream_type=Streamtrace.SurfaceLine
-                )
+
+            # [0.178075, 0.311819, -0.0222284]
+            # [0.00177372, 0.135616, -0.00926273]
+
+            start_position = [-0.02, 0.005, -0.00025]
+            end_position = [0.1, 0.25, -0.013]
+
+            tp.active_frame().plot().streamtraces.add_rake(start_position,
+                end_position,
+                stream_type=Streamtrace.VolumeLine,
+                num_seed_points=4)
             
             # Extract and save
             tp.macro.execute_command('$!RedrawAll')

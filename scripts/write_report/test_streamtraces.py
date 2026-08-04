@@ -1,3 +1,5 @@
+# THIS IS A TEMPORARY DEMO FUNCTION
+
 import tecplot_runner
 
 runner = tecplot_runner.TecplotBatchRunner('C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\testing_scaling_downstream\\fvs.dat','C:\\Users\\zduro\\Downloads')

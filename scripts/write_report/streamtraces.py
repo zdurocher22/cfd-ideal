@@ -2,7 +2,7 @@ import tecplot as tp
 from tecplot.exception import *
 from tecplot.constant import *
 
-tp.macro.execute_command("""$!ReadDataSet  '\"C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\vibration2_refined2x_stagnation4x\\fvs.dat\" '
+tp.macro.execute_command("""$!ReadDataSet  '\"C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\first_test_viscous_c4\\fvs.dat\" '
   ReadDataOption = New
   ResetStyle = No
   VarLoadMode = ByName

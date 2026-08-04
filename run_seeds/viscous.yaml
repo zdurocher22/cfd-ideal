@@ -44,7 +44,7 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  fvs_path: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\testing_scaling_downstream\\fvs.dat"
+  fvs_path: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\testing_scaling_downstream\\fvs.dat"  # for shock shaping
   
   important:
     nstop: 20000
