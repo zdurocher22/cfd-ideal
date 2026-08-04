@@ -653,7 +653,7 @@ class TecplotBatchRunner:
     def plot_extracted_streamtraces(
         self,
         streamtrace_file: Path,
-        variables: List[str] = ['y', 'p', 't', 'vmag'],
+        variables: List[str] = ['y', 'rho', 'vmag', 't', 'p'],
     ) -> Dict[str, Path]:
         """
         Plot streamtrace data (must be called after extract_streamtraces).

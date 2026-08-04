@@ -1,0 +1,58 @@
+{
+  "metadata": {
+    "run_name": "RAM-C Re-entry",
+    "case_dir": "C:\\Users\\zduro\\cfd_locl\\scripts\\write_report",
+    "timestamp": "2026-08-04T11:27:57.558106"
+  },
+  "grid_generation": {
+    "seed_values": {
+      "inner_layers": null,
+      "outer_layers": null,
+      "flowwise_points": null,
+      "nose_spacing": null,
+      "shock_spacing": null,
+      "target_yplus": null,
+      "downstream_growth_factor_body": null,
+      "downstream_growth_factor_shock": null,
+      "first_cell_height": null
+    },
+    "quality_metrics": {
+      "total_cells": null,
+      "max_equiangle_skewness": null,
+      "max_area_ratio": null,
+      "max_aspect_ratio": null
+    }
+  },
+  "comp_stats": {
+    "num_processors": null,
+    "total_time_value": null,
+    "total_time_units": null,
+    "core_hours": null,
+    "core_hours_per_cell": null
+  },
+  "grid_info": {},
+  "convergence": {
+    "final_residual": null,
+    "converged": "False",
+    "n_iterations": 0,
+    "cfl_final": null,
+    "forces": {},
+    "moments": {}
+  },
+  "wall_quantities": {
+    "n_points": 0,
+    "statistics": {}
+  },
+  "field_contours": {
+    "plots": [],
+    "grid_info": {
+      "n_cells": null,
+      "n_nodes": null,
+      "n_dims": null
+    }
+  },
+  "line_profiles": {
+    "line_path": null,
+    "variables": []
+  }
+}

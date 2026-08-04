@@ -207,17 +207,17 @@ class NotebookBuilder:
             self._add_figure(fig, caption)
     
     def add_line_profiles_section(self):
-        """Add streamline line-profile plots."""
+        """Add streamtrace plots."""
         line_profiles = self.results.line_profiles
         if not line_profiles.line_path and not line_profiles.figures:
             return
 
-        self._add_markdown('## Streamline Profiles')
-        self._add_markdown(f'Line data saved to {line_profiles.line_path.name if line_profiles.line_path else "line.dat"}.')
+        self._add_markdown('## Streamtrace Profiles')
+        self._add_markdown(f'Streamtrace data saved to {line_profiles.line_path.name if line_profiles.line_path else "streamtraces.dat"}.')
 
         for varname, figure_path in line_profiles.figures.items():
             if figure_path and Path(figure_path).exists():
-                self._add_image_file(Path(figure_path), f'{varname} along streamline')
+                self._add_image_file(Path(figure_path), f'{varname} along streamtraces')
 
     def add_field_contours_section(self):
         """Add field contours: density full width, then 2x2 grid."""

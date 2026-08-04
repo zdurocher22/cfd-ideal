@@ -338,14 +338,20 @@ def main():
                 runner = TecplotBatchRunner(fvs_path, processed_dir)
                 runner.load_solution()
 
-                print('  Extracting stagnation streamline line...')
+                print('  Extracting streamtrace plots...')
                 try:
-                    line_results = runner.extract_stagnation_line(processed_dir / 'line.dat')
-                    results.line_profiles.line_path = line_results['line_path']
-                    results.line_profiles.variables = line_results['data']
-                    results.line_profiles.figures = line_results['figures']
-                except Exception as line_error:
-                    print(f'  WARNING: streamline extraction failed: {line_error!r}')
+                    streamtrace_path = runner.extract_streamtraces(
+                        var_index=9,
+                        output_filename='streamtraces.dat',
+                    )
+                    streamtrace_figures = runner.plot_extracted_streamtraces(
+                        streamtrace_file=streamtrace_path,
+                        variables=['y', 'p', 'rho', 't', 'vmag'],
+                    )
+                    results.line_profiles.line_path = streamtrace_path
+                    results.line_profiles.figures = streamtrace_figures
+                except Exception as streamtrace_error:
+                    print(f'  WARNING: streamtrace extraction failed: {streamtrace_error!r}')
 
                 if plots_config:
                     png_results = runner.generate_plots(plots_config)

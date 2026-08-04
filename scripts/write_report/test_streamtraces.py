@@ -15,7 +15,7 @@ streamtrace_path = runner.extract_streamtraces(
 # Plot streamtrace data
 plot_results = runner.plot_extracted_streamtraces(
     streamtrace_file=streamtrace_path,
-    variables=['y', 'p', 't', 'vmag']
+    variables=['y', 'p', 'rho', 't', 'vmag']
 )
 
 for var, fig_path in plot_results.items():
