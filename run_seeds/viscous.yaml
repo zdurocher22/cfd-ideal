@@ -1,6 +1,6 @@
 case:
   description: "RAM-C at M=23.9, 30km altitude"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\grid_gen_testing\\vonLavanteHilgenstockWhite_lengthwise_tuned_customexponential"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\nextgen_high_refinement_nose"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -19,15 +19,15 @@ geometry:
   cone_angle_deg: 9.0
 
 grid_sizing:
-  shock_to_body_points: 50
+  shock_to_body_points: 70
   shock_to_edge_points: 15
-  body_nose_spacing: 0.0005
+  body_nose_spacing: 0.000001
   shock_spacing: 0.0001
   downstream_growth_factor_body: 100
   downstream_growth_factor_shock: 4
   push_ratio: 0.5
   extrusion_angle_deg: 6.0
-  lengthwise_dim: 300
+  lengthwise_dim: 600
   first_cell_height_method: "user_given"
   user_first_cell_height_m: 0.0000005
   target_yplus: 0.1

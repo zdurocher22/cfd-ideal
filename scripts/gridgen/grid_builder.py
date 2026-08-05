@@ -150,7 +150,7 @@ class PointwiseGridBuilder:
             self._create_boundary_connectors()
             self._setup_mesh_spacing()
             self._create_2d_domains()
-            self._smooth_domains()
+            # self._smooth_domains()
             
             # ===== NEW: Extract metrics from 2D domains =====
             metrics = self._extract_grid_quality_metrics()
@@ -545,8 +545,9 @@ class PointwiseGridBuilder:
         MIN_WALL = self.first_cell_height_m if self.seed.physics.ivisc else 0.0
         MIN_SHOCK = self.seed.grid_sizing.shock_spacing
         MIN_NOSE = self.seed.grid_sizing.body_nose_spacing
-        SHOCK_NOSE_SCALE = (abs(self.pt2[0])+RAMC_R)/(abs(self.pt1[0])+RAMC_R)
+        SHOCK_NOSE_SCALE = (abs(self.pt2[0])+RAMC_R)/(abs(self.pt1[0])+RAMC_R)*1.2
         OUTER_NOSE_SCALE = (abs(self.pt3[0])+RAMC_R)/(abs(self.pt1[0])+RAMC_R)*1.3
+
         DOWNSTREAM_GROWTH_BODY = self.seed.grid_sizing.downstream_growth_factor_body
         DOWNSTREAM_GROWTH_SHOCK = self.seed.grid_sizing.downstream_growth_factor_shock
         
@@ -587,7 +588,8 @@ class PointwiseGridBuilder:
         with self.pw.Application.begin("Modify", self.connectors['outer']) as m:
             dist = self.connectors['outer'].getDistribution(1)
             dist.setBeginSpacing(MIN_NOSE * OUTER_NOSE_SCALE)
-        
+
+        print(MIN_NOSE*SHOCK_NOSE_SCALE)        
 
         # Set spacing at shock
         with self.pw.Application.begin("Modify", self.connectors['sym_inner']) as m:
@@ -675,28 +677,6 @@ class PointwiseGridBuilder:
     def _smooth_domains(self):
         """Smooth domains with elliptic solver"""
         self._print_step(11, "Smooth domains")
-        
-        # with self.pw.Application.begin("EllipticSolver", 
-        #                                self.domains['inner']) as solver:
-        #     self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
-        #     self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=4)
-        #     self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
-
-        #     self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-        #     self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-        #     solver.run(100)
-
-        # with self.pw.Application.begin("EllipticSolver", 
-        #                                self.domains['outer']) as solver:
-        #     self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-        #     self.domains['outer'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-        #     solver.run(100)
-
-        # self.pw.Display.resetView("-Z")
-        
-        # if self.verbose:
-        #     print(f"  ✓ Domains smoothed (100 iterations)")
-
 
         with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
             self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
@@ -717,6 +697,7 @@ class PointwiseGridBuilder:
 
         with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
             self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingBlend", 20, edge=1)
+            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingBlend", 20, edge=3)
         
         with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
             self.domains['inner'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=1)
