@@ -1,0 +1,21 @@
+from pathlib import Path
+from grid_builder import PointwiseGridBuilder
+
+# Define paths
+CASE_DIR = Path('C:/Users/zduro/cfd_locl/cases/grid_gen_testing')
+SEED_FILE = Path('C:/Users/zduro/cfd_locl/run_seeds/viscous.yaml')
+OUTPUT_DIR = CASE_DIR / 'grid_output'
+OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+
+
+grid_builder = PointwiseGridBuilder(
+    seed=SEED_FILE,
+    case_dir=CASE_DIR,
+    grid_dir=CASE_DIR
+)
+
+
+# Generate grid using standard workflow
+grid_builder.generate()
+    

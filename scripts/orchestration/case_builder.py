@@ -11,9 +11,6 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from models.case_seed import CaseSeed
 from gridgen.shock.extractor import MachIsosurfaceExtractor
 from gridgen.shock.curve_2d import ShockCurve2DExtractor
-from gridgen.boundary_layer.bl_solver import BoundaryLayerSolver
-from gridgen.boundary_layer.diagnostics import BLDiagnostics
-from gridgen.grid_sizing.first_cell_height import FirstCellHeightCalculator
 from gridgen.grid_builder import PointwiseGridBuilder, GridGenerationResult
 from templating.input_generator import InputGenerator
 
@@ -26,10 +23,9 @@ class CaseBuilder:
       1. Create directories
       2. Copy seed → case directory
       3. Extract shock from inviscid run (if enabled and fvs.dat provided)
-      4. Solve boundary layer (if viscous)
-      5. Estimate first cell height
-      6. Generate Pointwise grid
-      7. Generate input.inp
+      4. Estimate first cell height using the user-specified value
+      5. Generate Pointwise grid
+      6. Generate input.inp
     """
     
     def __init__(self, seed_yaml: Path):
@@ -56,11 +52,16 @@ class CaseBuilder:
         self.case_dir = Path(self.seed.output_directory).resolve()
         self.grid_dir = self.case_dir / "grid"
         
-        # Get fvs.dat path (optional)
-        fvs_str = self.seed.solver.fvs_path
-        if fvs_str:
-            self.fvs_path = Path(fvs_str).resolve()
+        # Get reference case directory path (optional)
+        ref_case_str = self.seed.solver.reference_case_path or self.seed.solver.fvs_path
+        if ref_case_str:
+            ref_case_path = Path(ref_case_str).resolve()
+            if ref_case_path.is_file():
+                ref_case_path = ref_case_path.parent
+            self.reference_case_path = ref_case_path
+            self.fvs_path = self.reference_case_path / "fvs.dat"
         else:
+            self.reference_case_path = None
             self.fvs_path = None
         
         # Grid generation result
@@ -78,7 +79,7 @@ class CaseBuilder:
         Parameters
         ----------
         skip_stages : list, optional
-            Skip certain stages: ["shock", "bl", "sizing", "pointwise", "input"]
+            Skip certain stages: ["shock", "sizing", "pointwise", "input"]
         
         Returns
         -------
@@ -103,19 +104,15 @@ class CaseBuilder:
             if "shock" not in skip_stages and self.fvs_path:
                 self._extract_shock()
             
-            # Stage 4: Boundary layer (if viscous)
-            if "bl" not in skip_stages and self.seed.physics.ivisc == 1:
-                self._solve_boundary_layer()
-            
-            # Stage 5: Grid sizing
-            if "sizing" not in skip_stages and self.seed.physics.ivisc == 1:
+            # Stage 4: Estimate grid sizing using the user-specified first cell height
+            if "sizing" not in skip_stages:
                 self._estimate_grid_sizing()
             
-            # Stage 6: Pointwise grid
+            # Stage 5: Pointwise grid
             if "pointwise" not in skip_stages:
                 self._generate_pointwise_grid()
             
-            # Stage 7: Input file
+            # Stage 6: Input file
             if "input" not in skip_stages:
                 self._generate_input_file()
             
@@ -141,16 +138,22 @@ class CaseBuilder:
         except PermissionError:
             raise PermissionError(f"Cannot write to {self.case_dir.parent}")
         
-        # Check fvs.dat exists if provided
-        if self.fvs_path:
-            if not self.fvs_path.exists():
-                print(f"  ⚠ fvs.dat not found: {self.fvs_path}")
+        # Check reference case directory and fvs.dat if provided
+        if self.reference_case_path:
+            if not self.reference_case_path.exists():
+                print(f"  ⚠ reference_case_path not found: {self.reference_case_path}")
+                print(f"    Shock extraction will be skipped")
+                self.reference_case_path = None
+                self.fvs_path = None
+            elif not self.fvs_path.exists():
+                print(f"  ⚠ fvs.dat not found in reference_case_path: {self.fvs_path}")
                 print(f"    Shock extraction will be skipped")
                 self.fvs_path = None
             else:
+                print(f"  ✓ reference case path found: {self.reference_case_path}")
                 print(f"  ✓ fvs.dat found: {self.fvs_path.name}")
         else:
-            print(f"  ⚠ No fvs.dat specified (shock extraction will be skipped)")
+            print(f"  ⚠ No reference_case_path specified (shock extraction will be skipped)")
         
         print("  ✓ Pre-flight checks passed")
     
@@ -211,7 +214,7 @@ class CaseBuilder:
             print(f"  ✓ Copied {copied} case scripts")
 
     def _extract_shock(self):
-        """Extract shock location from inviscid run"""
+        """Extract shock location"""
         print(f"\n[3/7] Extract shock isosurface")
         
         # Step 1: Extract Mach isosurface
@@ -250,86 +253,20 @@ class CaseBuilder:
         
         print(f"  ✓ Shock extraction complete")
     
-    def _solve_boundary_layer(self):
-        """Solve compressible laminar boundary layer"""
-        print(f"\n[4/7] Solve boundary layer")
-        
-        # Look for wvars.dat
-        wvars_candidates = [
-            self.case_dir.parent / "us3d_outputs" / "wvars.dat",
-            Path.cwd() / "us3d_outputs" / "wvars.dat",
-            Path.cwd() / "wvars.dat",
-        ]
-        
-        wvars_path = None
-        for candidate in wvars_candidates:
-            if candidate.exists():
-                wvars_path = candidate
-                break
-        
-        if wvars_path is None:
-            print(f"  ⚠ wvars.dat not found in standard locations")
-            print(f"    Skipping BL calculation")
-            return
-        
-        # Populate atmosphere if needed
-        if self.seed.freestream_conditions.temperature_k is None:
-            self._populate_atmosphere()
-        
-        # Solve BL
-        solver = BoundaryLayerSolver(
-            wvars_path=wvars_path,
-            wall_temperature_k=self.seed.solver.boundary_conditions.wall_temperature_k,
-            output_dir=self.grid_dir,
-            reference_temp_method="wilson",
-            enable_diagnostics=True,
-            verbose=True
-        )
-        
-        try:
-            result = solver.solve()
-            output_files = solver.save_results()
-            
-            # Generate plots
-            diag = BLDiagnostics(result)
-            diag.generate_all_plots()
-            diag.save_plots(self.grid_dir / "bl_plots")
-            
-            print(f"  ✓ BL computation complete")
-        
-        except FileNotFoundError as e:
-            print(f"  ✗ {e}")
-            raise
-    
     def _estimate_grid_sizing(self):
-        """Calculate first cell height and save predictions"""
-        print(f"\n[5/7] Estimate grid sizing")
+        """Save first-cell height from configuration"""
+        print(f"\n[4/6] Estimate grid sizing")
         
-        # Populate atmosphere if needed
-        if self.seed.freestream_conditions.temperature_k is None:
-            self._populate_atmosphere()
+        first_cell_height_m = self.seed.grid_sizing.user_first_cell_height_m
         
-        # Compute first cell height
-        calculator = FirstCellHeightCalculator(
-            freestream=self.seed.freestream_conditions,
-            geometry=self.seed.geometry,
-            yplus_target=self.seed.grid_sizing.target_yplus,
-            wall_temperature_k=self.seed.solver.boundary_conditions.wall_temperature_k,
-            method=self.seed.grid_sizing.first_cell_height_method,
-            user_first_cell_height_m=self.seed.grid_sizing.user_first_cell_height_m,
-            verbose=True
-        )
-        result = calculator.compute()
-        
-        # Save predictions
         pred_dims = {
             "method": self.seed.grid_sizing.first_cell_height_method,
-            "first_cell_height_m": result.delta_y_m,
-            "yplus": result.yplus,
-            "reynolds_x": result.reynolds_x,
-            "skin_friction_coeff": result.skin_friction_coeff,
-            "friction_velocity_ms": result.friction_velocity_ms,
-            "reference_temperature_ratio": result.reference_temperature_ratio,
+            "first_cell_height_m": first_cell_height_m,
+            "yplus": None,
+            "reynolds_x": None,
+            "skin_friction_coeff": None,
+            "friction_velocity_ms": None,
+            "reference_temperature_ratio": None,
         }
         
         pred_path = self.grid_dir / "predicted_dims.json"
@@ -339,8 +276,8 @@ class CaseBuilder:
         print(f"  ✓ Grid sizing saved → {pred_path.name}")
     
     def _generate_pointwise_grid(self):
-        """[Step 6/7] Generate Pointwise grid"""
-        print(f"\n[6/7] Generate Pointwise grid")
+        """[Step 5/6] Generate Pointwise grid"""
+        print(f"\n[5/6] Generate Pointwise grid")
         
         try:
             builder = PointwiseGridBuilder(
@@ -370,8 +307,8 @@ class CaseBuilder:
             )
     
     def _generate_input_file(self):
-        """[Step 7/7] Generate input.inp from template"""
-        print(f"\n[7/7] Generate input.inp")
+        """[Step 6/6] Generate input.inp from template"""
+        print(f"\n[6/6] Generate input.inp")
         
         generator = InputGenerator(self.seed)
         input_path = self.case_dir / "input.inp"
@@ -430,11 +367,10 @@ if __name__ == "__main__":
         "--skip",
         nargs="+",
         default=[],
-        choices=["shock", "bl", "sizing", "pointwise", "input"],
+        choices=["shock", "sizing", "pointwise", "input"],
         help="Stages to skip"
     )
-    
+
     args = parser.parse_args()
-    
     builder = CaseBuilder(args.case_seed)
     case_dir = builder.build(skip_stages=args.skip)

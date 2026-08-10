@@ -50,14 +50,17 @@ class GeometryParameters:
 @dataclass
 class GridSizingParameters:
     """Grid generation parameters"""
-    shock_to_body_points: int
-    shock_to_edge_points: int
-    body_nose_spacing: float
-    shock_spacing: float
-    downstream_growth_factor_body: float
-    downstream_growth_factor_shock: float
-    push_ratio: float
-    
+    shock_offset_out_x: float
+    shock_x_y_scale: float
+    shock_offset_in_x_factor: float
+    first_grid_height_start: float
+    shock_spacing_start: float
+    nose_spacing_wall: float
+    boundary_layer_dim: int
+    shock_outer_dim: int
+    shock_inner_dim: int
+    filler_dim: int
+
     extrusion_angle_deg: float = 6.0
     lengthwise_dim: int = 120
     inner_dim: int = 35
@@ -65,7 +68,6 @@ class GridSizingParameters:
     
     first_cell_height_method: str = "atay_yapici"
     user_first_cell_height_m: float = 0.001
-    target_yplus: float = 0.1
 
 
 @dataclass
@@ -142,7 +144,8 @@ class SolverSettings:
     default: SolverSettingsDefault = field(default_factory=SolverSettingsDefault)
     boundary_conditions: BoundaryConditions = field(default_factory=BoundaryConditions)
     gas_species: str = "Air"
-    fvs_path: str = ""                             # Path to fvs.dat for shock extraction
+    reference_case_path: str = ""                 # Path to directory containing reference fvs.dat and wvars.dat
+    fvs_path: str = ""                             # Legacy path to fvs.dat, kept for backwards compatibility
 
 @dataclass
 class CaseMetadata:
@@ -215,6 +218,7 @@ class CaseSeed:
             default=default,
             boundary_conditions=bcs,
             gas_species=solver_data.get('gas_species', 'Air'),
+            reference_case_path=solver_data.get('reference_case_path', '') or solver_data.get('fvs_path', ''),
             fvs_path=solver_data.get('fvs_path', '')
         )
         
@@ -256,17 +260,22 @@ class CaseSeed:
                 'cone_angle_deg': self.geometry.cone_angle_deg,
             },
             'grid_sizing': {
-                'shock_to_body_points': self.grid_sizing.shock_to_body_points,
-                'shock_to_edge_points': self.grid_sizing.shock_to_edge_points,
-                'body_nose_spacing': self.grid_sizing.body_nose_spacing,
-                'shock_spacing': self.grid_sizing.shock_spacing,
-                'push_ratio': self.grid_sizing.push_ratio,
+                'shock_offset_out_x': self.grid_sizing.shock_offset_out_x,
+                'shock_x_y_scale': self.grid_sizing.shock_x_y_scale,
+                'shock_offset_in_x_factor': self.grid_sizing.shock_offset_in_x_factor,
+                'first_grid_height_start': self.grid_sizing.first_grid_height_start,
+                'shock_spacing_start': self.grid_sizing.shock_spacing_start,
+                'nose_spacing_wall': self.grid_sizing.nose_spacing_wall,
+                'boundary_layer_dim': self.grid_sizing.boundary_layer_dim,
+                'shock_outer_dim': self.grid_sizing.shock_outer_dim,
+                'shock_inner_dim': self.grid_sizing.shock_inner_dim,
+                'filler_dim': self.grid_sizing.filler_dim,
                 'extrusion_angle_deg': self.grid_sizing.extrusion_angle_deg,
                 'lengthwise_dim': self.grid_sizing.lengthwise_dim,
                 'inner_dim': self.grid_sizing.inner_dim,
                 'outer_dim': self.grid_sizing.outer_dim,
                 'first_cell_height_method': self.grid_sizing.first_cell_height_method,
-                'target_yplus': self.grid_sizing.target_yplus,
+                'user_first_cell_height_m': self.grid_sizing.user_first_cell_height_m,
             },
             'physics': {
                 'ivisc': self.physics.ivisc,
@@ -314,6 +323,7 @@ class CaseSeed:
                     'wall_temperature_k': self.solver.boundary_conditions.wall_temperature_k,
                 },
                 'gas_species': self.solver.gas_species,
+                'reference_case_path': self.solver.reference_case_path,
                 'fvs_path': self.solver.fvs_path,
             },
         }
@@ -367,20 +377,28 @@ class CaseSeed:
             errors['altitude_m'] = "Must be >= 0"
         
         # Grid sizing validation
-        if self.grid_sizing.shock_to_body_points < 5:
-            errors['shock_to_body_points'] = "Must be >= 5"
-        if self.grid_sizing.shock_to_edge_points < 3:
-            errors['shock_to_edge_points'] = "Must be >= 3"
-        if self.grid_sizing.body_nose_spacing <= 0:
-            errors['body_nose_spacing'] = "Must be > 0"
-        if self.grid_sizing.shock_spacing <= 0:
-            errors['shock_spacing'] = "Must be > 0"
-        if self.grid_sizing.push_ratio <= 0:
-            errors['push_ratio'] = "Must be > 0"
+        if self.grid_sizing.shock_offset_out_x < 0:
+            errors['shock_offset_out_x'] = "Must be >= 0"
+        if self.grid_sizing.shock_x_y_scale <= 0:
+            errors['shock_x_y_scale'] = "Must be > 0"
+        if self.grid_sizing.shock_offset_in_x_factor < 0:
+            errors['shock_offset_in_x_factor'] = "Must be >= 0"
+        if self.grid_sizing.first_grid_height_start <= 0:
+            errors['first_grid_height_start'] = "Must be > 0"
+        if self.grid_sizing.shock_spacing_start <= 0:
+            errors['shock_spacing_start'] = "Must be > 0"
+        if self.grid_sizing.nose_spacing_wall <= 0:
+            errors['nose_spacing_wall'] = "Must be > 0"
+        if self.grid_sizing.boundary_layer_dim < 2:
+            errors['boundary_layer_dim'] = "Must be >= 2"
+        if self.grid_sizing.shock_outer_dim < 2:
+            errors['shock_outer_dim'] = "Must be >= 2"
+        if self.grid_sizing.shock_inner_dim < 2:
+            errors['shock_inner_dim'] = "Must be >= 2"
+        if self.grid_sizing.filler_dim < 2:
+            errors['filler_dim'] = "Must be >= 2"
         if not (0 < self.grid_sizing.extrusion_angle_deg < 90):
             errors['extrusion_angle_deg'] = "Must be between 0 and 90 degrees"
-        if self.grid_sizing.target_yplus <= 0:
-            errors['target_yplus'] = "Must be > 0"
         
         # Physics validation
         if self.physics.ivisc not in [0, 1]:
