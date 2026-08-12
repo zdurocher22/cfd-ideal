@@ -20,17 +20,16 @@ geometry:
 
 grid_sizing:
   shock_offset_out_x: 0.01
-  shock_x_y_scale: 2
-  shock_offset_in_x_factor: 0.3
-  first_grid_height_start: 0.0000005
+  shock_x_y_scale: 8
+  shock_offset_in_x_factor: 0.4
   shock_spacing_start: 0.0001
-  nose_spacing_wall: 0.000001
+  nose_spacing_wall: 0.0001
   boundary_layer_dim: 30
   shock_outer_dim: 15
-  shock_inner_dim: 20
+  shock_inner_dim: 40
   filler_dim: 10
   extrusion_angle_deg: 6.0
-  lengthwise_dim: 300
+  lengthwise_dim: 800
   first_cell_height_method: "user_given"
   user_first_cell_height_m: 0.0000005
 

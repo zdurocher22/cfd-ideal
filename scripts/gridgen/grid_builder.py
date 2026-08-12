@@ -143,13 +143,9 @@ class PointwiseGridBuilder:
                         'nose_radius_m': self.seed.geometry.nose_radius_m,
                         'cone_angle_deg': self.seed.geometry.cone_angle_deg,
                     },
-                    'grid_sizing': {
-                        'lengthwise_dim': self.seed.grid_sizing.lengthwise_dim,
-                        'shock_to_body_points': self.seed.grid_sizing.shock_to_body_points,
-                        'shock_to_edge_points': self.seed.grid_sizing.shock_to_edge_points,
-                        'extrusion_angle_deg': self.seed.grid_sizing.extrusion_angle_deg,
-                        'push_ratio': self.seed.grid_sizing.push_ratio,
-                    },
+
+                    'grid_sizing': self.seed.grid_sizing,
+
                     'physics': {
                         'ivisc': self.seed.physics.ivisc,
                     },
@@ -170,111 +166,49 @@ class PointwiseGridBuilder:
             
             with open(report_path, 'w') as f:
                 yaml.dump(report, f, default_flow_style=False, sort_keys=False)
-            
-            if self.verbose:
-                print(f"  Saved metrics report: {report_path.name}")
-        
-        except ImportError:
-            if self.verbose:
-                print(f"  ⚠ PyYAML not installed, skipping metrics report")
-        except Exception as e:
-            if self.verbose:
-                print(f"  ⚠ Could not save metrics report: {e}")
+
+        finally:
+            print("saved grid metrics")
 
     def generate(self) -> GridGenerationResult:
         """Execute full grid generation pipeline"""
         try:
-            if self.verbose:
-                self._print_header("GRID GENERATION")
-            
             self._setup_pointwise()
             self._load_inputs()
-            print("\n\n loaded inputs \n\n")
             # self._validate_inputs()
             self._calculate_grid_parameters()
-            print("\n\n calmcualted the numbers \n\n")
             self._build_RAMC_connectors()
-            print("\n\n built ramc \n\n")
             self._build_shock_connector()
-            print("\n\n did shock \n\n")
             self._build_BL_connector()
-            print("\n\n bl done \n\n")
             self._build_scaled_shock_connectors()
-            print("\n\n made more shock \n\n")
             self._build_sym_and_outflow_connectors()
-            print("\n\n made sym \n\n")
             self._set_dimension_and_spacing()
-            print("\n\n spaced tf out \n\n")
             self._build_domains()
-            print("\n\ndomain expansion\n\n")
             self._smooth_firstpass()
-            print("\n\nsmooth operator\n\n")
-            # self._smooth_secondpass()
-            # print("\n\nsmoother operatorer\n\n")
-            self._save_grid()
-            print("\n\n saved \n\n")
+            self._save_grid_2D()
 
-            # self._calculate_shock_scaling()
-            # self._define_geometry_points()
-            # self._create_ramc_geometry()
-            # self._create_shock_spline()
+            # ===== NEW: Extract metrics from 2D domains =====
+            metrics = self._extract_grid_quality_metrics()
 
+            self._extrude_to_3d()
 
+            self._assign_boundary_conditions()
 
-            # self._create_boundary_connectors()
-            # self._setup_mesh_spacing()
-            # self._create_2d_domains()
-
-
-            # self._smooth_domains_v2()
-            
-        #     # ===== NEW: Extract metrics from 2D domains =====
-        #     metrics = self._extract_grid_quality_metrics()
-            
-        #     self._extrude_to_3d()
-        #     self._assign_boundary_conditions()
-        #     cas_path, pw_path = self._export_grid()
-            
+            cas_path, pw_path = self._export_grid()
             result = GridGenerationResult(
                 success=True,
-                cas_file="cas_path",
-                pw_file="pw_path",
-                total_cells=999,
+                cas_file=cas_path,
+                pw_file=pw_path,
+                total_cells=metrics['quad_cell_count'],
                 total_nodes=None,  # Can add if needed
                 y_plus_achieved=None,  # Different metric
-                first_cell_height_m=0.001,
+                first_cell_height_m=self.first_cell_height_m,
             )
-
-            # result = GridGenerationResult(
-            #     success=True,
-            #     cas_file=cas_path,
-            #     pw_file=pw_path,
-            #     total_cells=metrics['quad_cell_count'],
-            #     total_nodes=None,  # Can add if needed
-            #     y_plus_achieved=None,  # Different metric
-            #     first_cell_height_m=self.first_cell_height_m,
-            # )
             
-        #     if self.verbose:
-        #         print(f"\n✓ Grid generation succeeded")
-        #         print(f"  CAS: {cas_path.name}")
-        #         print(f"  PW:  {pw_path.name}")
-            
-        #     # ===== NEW: Save metrics to YAML =====
-        #     self._save_metrics_report(cas_path.parent, metrics)
+            # ===== NEW: Save metrics to YAML =====
+            self._save_metrics_report(cas_path.parent, metrics)
             
             return result
-        
-        # except Exception as e:
-        #     if self.verbose:
-        #         print(f"\n✗ Grid generation failed: {e}")
-        #         import traceback
-        #         traceback.print_exc()
-            
-        #     return GridGenerationResult(
-        #         success=False,
-        #         error_message=str(e)
-        #     )
         
         finally:
             self._cleanup()
@@ -301,9 +235,6 @@ class PointwiseGridBuilder:
         self.pw.Application.reset()
         self.pw.Application.markUndoLevel("Journal Reset")
         self.pw.Application.setCAESolver(("ANSYS", "Fluent"), 3)
-        
-        if self.verbose:
-            print("  ✓ Pointwise initialized (batch mode)")
     
     def _load_inputs(self):
         """Load shock curve and first cell height"""
@@ -324,11 +255,6 @@ class PointwiseGridBuilder:
                 z = float(row.get('z', 0.0))
                 self.shock_points.append((x, y, z))
         
-        if self.verbose:
-            print(f"  Loaded shock curve: {len(self.shock_points)} points")
-            print(f"    x range: {self.shock_points[0][0]:.6f} to {self.shock_points[-1][0]:.6f}")
-            print(f"    y range: {min(pt[1] for pt in self.shock_points):.6f} to {max(pt[1] for pt in self.shock_points):.6f}")
-        
         # Trim shock data to x ≤ RAMC_L
         RAMC_L = self.seed.geometry.total_length_m
         original_count = len(self.shock_points)
@@ -342,9 +268,6 @@ class PointwiseGridBuilder:
         # ===== NEW: Extrapolate shock to exactly x = RAMC_L =====
         x_last = self.shock_points[-1][0]
         if x_last < RAMC_L:
-            if self.verbose:
-                print(f"  Shock ends at x = {x_last:.6f} m (before RAMC_L = {RAMC_L})")
-                print(f"  Extrapolating to x = {RAMC_L} m")
             
             # Linear extrapolation from last two points
             if len(self.shock_points) >= 2:
@@ -359,9 +282,6 @@ class PointwiseGridBuilder:
                 
                 # Append extrapolated point
                 self.shock_points.append((RAMC_L, y_extrapolated, z2))
-                
-                if self.verbose:
-                    print(f"  Added extrapolated point: ({RAMC_L:.6f}, {y_extrapolated:.6f}, 0)")
         
         # Load first cell height
         dims_json = self.grid_dir / "predicted_dims.json"
@@ -369,12 +289,9 @@ class PointwiseGridBuilder:
             with open(dims_json, 'r') as f:
                 dims_data = json.load(f)
             self.first_cell_height_m = dims_data.get('first_cell_height_m', 0.0001)
-            if self.verbose:
-                print(f"  Loaded first cell height: {self.first_cell_height_m:.6e} m")
+
         else:
             self.first_cell_height_m = 0.0001
-            if self.verbose:
-                print(f"  ⚠ first_cell_height_m not found, using default: {self.first_cell_height_m:.6e} m")
 
         # Load boundary layer thickness from wvars.dat if available
         wvars_path = None
@@ -400,16 +317,11 @@ class PointwiseGridBuilder:
 
         if wvars_path is not None:
             try:
-                if self.verbose:
-                    print(f"  Loading boundary layer thickness from: {wvars_path}")
                 wvars_reader = WvarsReader(wvars_path, verbose=self.verbose)
                 wvars_data = wvars_reader.read_and_sort()
                 if 'delta' in wvars_data and len(wvars_data['delta']) >= 2:
                     self.blt_start = float(wvars_data['delta'][0])
                     self.blt_end = float(wvars_data['delta'][-1])
-                    if self.verbose:
-                        print(f"  Loaded BLT_start: {self.blt_start:.6e} m")
-                        print(f"  Loaded BLT_end:   {self.blt_end:.6e} m")
                 else:
                     if self.verbose:
                         print("  ⚠ delta not found or insufficient points in wvars.dat")
@@ -429,11 +341,9 @@ class PointwiseGridBuilder:
         
         if self.seed.grid_sizing.push_ratio <= 0:
             raise ValueError(f"push_ratio must be > 0, got {self.seed.grid_sizing.push_ratio}")
-        
-        if self.verbose:
-            print(f"  ✓ All inputs valid")
 
     def _calculate_grid_parameters(self):
+        print("\n calculating grid parameters \n")
         grid_seed = self.seed.grid_sizing
 
         # Key values
@@ -443,7 +353,7 @@ class PointwiseGridBuilder:
         shock_offset_outward_x = grid_seed.shock_offset_out_x
         shock_x_y_scale = grid_seed.shock_x_y_scale
         shock_offset_inwards_x_factor = grid_seed.shock_offset_in_x_factor
-        first_grid_height_start = grid_seed.first_grid_height_start
+        first_grid_height_start = grid_seed.user_first_cell_height_m
         self.shock_spacing_start = grid_seed.shock_spacing_start
         self.nose_spacing_wall = grid_seed.nose_spacing_wall
         RAMC_BASE = (RAMC_R * math.cos(RAMC_ANGLE) + math.tan(RAMC_ANGLE) * (RAMC_L - RAMC_R * (1 - math.sin(RAMC_ANGLE))))
@@ -519,6 +429,8 @@ class PointwiseGridBuilder:
         self.pt13 = (RAMC_R*(1-math.sin(RAMC_ANGLE)),RAMC_R*math.cos(RAMC_ANGLE),0)
 
     def _build_RAMC_connectors(self):
+        print("\n building RAMC shape \n")
+
         self.pw.Connector.setDefault("Dimension", 50)
 
         with self.pw.Application.begin("Create") as creator:
@@ -569,6 +481,8 @@ class PointwiseGridBuilder:
         self.pw.Display.resetView("-Z")
 
     def _build_shock_connector(self):
+        print("\n building shock curve \n")
+
         self.pw.Connector.setDefault("Dimension", 50)
         
         # Create shock connector
@@ -585,6 +499,8 @@ class PointwiseGridBuilder:
         self.pw.Display.resetView("-Z")
 
     def _build_BL_connector(self):
+        print("\n building boundary layer edge \n")
+
         self.pw.Connector.setDefault("Dimension", 50)
 
         self.pw.Application.setClipboard(self.connectors['bluntnose'])
@@ -602,6 +518,8 @@ class PointwiseGridBuilder:
         self.pw.Display.resetView("-Z")
 
     def _build_scaled_shock_connectors(self):
+        print("\n building shock refinement zone \n")
+
         self.pw.Connector.setDefault("Dimension", 50)
 
         self.pw.Application.setClipboard(self.connectors['shock'])
@@ -631,6 +549,8 @@ class PointwiseGridBuilder:
         self.pw.Display.resetView("-Z")
 
     def _build_sym_and_outflow_connectors(self):
+        print("\n building symmetry and outflow connectors \n")
+
         with self.pw.Application.begin("Create") as creator:
             # Symmetry boundary condition connectors
             sym1 = self.pw.SegmentSpline()
@@ -709,6 +629,8 @@ class PointwiseGridBuilder:
         self.pw.Display.resetView("-Z")
 
     def _set_dimension_and_spacing(self):
+        print("\n setting connector dimensions and spacings \n")
+
         # =========================== Dimensions ===============================
         DIM_L = self.seed.grid_sizing.lengthwise_dim
         DIM_BL = self.seed.grid_sizing.boundary_layer_dim
@@ -750,13 +672,13 @@ class PointwiseGridBuilder:
             for connector in all_dimensioned_connectors:
                 connector.replaceDistribution(1,self.pw.DistributionTanh.create())
 
-        with self.pw.Application.begin("Modify", bl_connectors) as m:        
-            for connector in bl_connectors:
-                connector.replaceDistribution(1,self.pw.DistributionGrowth.create())
+        # with self.pw.Application.begin("Modify", bl_connectors) as m:        
+        #     for connector in bl_connectors:
+        #         connector.replaceDistribution(1,self.pw.DistributionGrowth.create())
 
-        with self.pw.Application.begin("Modify", shock_inner_connectors) as m:        
-            for connector in shock_inner_connectors:
-                connector.replaceDistribution(1,self.pw.DistributionGrowth.create())
+        # with self.pw.Application.begin("Modify", shock_inner_connectors) as m:        
+        #     for connector in shock_inner_connectors:
+        #         connector.replaceDistribution(1,self.pw.DistributionGrowth.create())
 
         # nose spacing
         with self.pw.Application.begin("Modify", lengthwise_connectors) as m:
@@ -786,6 +708,7 @@ class PointwiseGridBuilder:
         with self.pw.Application.begin("Modify", bl_connectors) as m:
             dist = self.connectors['sym1'].getDistribution(1)
             dist.setBeginSpacing(self.first_cell_height_m)
+            print(self.first_cell_height_m)
             dist = self.connectors['out1'].getDistribution(1)
             dist.setBeginSpacing(self.first_grid_height_end)
 
@@ -797,12 +720,18 @@ class PointwiseGridBuilder:
             dist = self.connectors['out2'].getDistribution(1)
             dist.setBeginSpacing(self.first_filler_height_tail)
             dist.setEndSpacing(self.last_filler_height_tail)
+            dist = self.connectors['sym1'].getDistribution(1)
+            dist.setEndSpacing(self.first_filler_height_nose)
+            print(self.first_filler_height_nose)
+            dist = self.connectors['out1'].getDistribution(1)
+            dist.setEndSpacing(self.first_filler_height_tail)
 
     def _build_domains(self):
         self.pw.Application.setGridPreference("Structured")
 
         with self.pw.Application.begin("Create") as creator:
             # BL domain
+            print("\n building boundary layer domain \n")
             edge1 = self.pw.Edge()
             edge1.addConnector(self.connectors['bluntnose'])
             edge2 = self.pw.Edge()
@@ -820,6 +749,7 @@ class PointwiseGridBuilder:
             self.pw.Display.resetView("-Z")
 
             # Filler domain
+            print("\n building intermediate domain \n")
             edge1 = self.pw.Edge()
             edge1.addConnector(self.connectors['boundary_layer'])
             edge2 = self.pw.Edge()
@@ -837,6 +767,7 @@ class PointwiseGridBuilder:
             self.pw.Display.resetView("-Z")
 
             # Inner shock domain
+            print("\n building inner shock domain \n")
             edge1 = self.pw.Edge()
             edge1.addConnector(self.connectors['shock_inner'])
             edge2 = self.pw.Edge()
@@ -854,6 +785,7 @@ class PointwiseGridBuilder:
             self.pw.Display.resetView("-Z")
 
             # Outer shock domain
+            print("\n building outer shock domain \n")
             edge1 = self.pw.Edge()
             edge1.addConnector(self.connectors['shock'])
             edge2 = self.pw.Edge()
@@ -870,11 +802,51 @@ class PointwiseGridBuilder:
             self.domains['shock_outer'] = domain4
             self.pw.Display.resetView("-Z")
 
+        # join filler and shock_inner domains
+        print("\n joining intermediate domain and inner shock domain \n")
+        self.pw.DomainStructured.join((self.domains['filler'],self.domains['shock_inner']))
+        self.pw.Connector.join((self.connectors['sym2'], self.connectors['sym3']))
+        self.pw.Connector.join((self.connectors['out2'], self.connectors['out3']))
+        
+
+        connectors_to_reset_spacing = [self.connectors['sym2'],self.connectors['out2']]
+        with self.pw.Application.begin("Modify", connectors_to_reset_spacing) as m:
+            for connector in connectors_to_reset_spacing:
+                connector.removeAllBreakPoints()
+                connector.replaceDistribution(1,self.pw.DistributionTanh.create())
+
+            dist = self.connectors['sym2'].getDistribution(1)
+            dist.setEndSpacing(self.shock_spacing_start)
+            dist = self.connectors['out2'].getDistribution(1)
+            dist.setEndSpacing(self.shock_spacing_end)
+
+        # redo spacing in joined domains
+        print("\n redoing spacing on joined domains \n")
+        with self.pw.Application.begin("Modify", connectors_to_reset_spacing) as m:
+            dist = self.connectors['sym2'].getDistribution(1)
+            dist.setBeginSpacing(self.first_filler_height_nose)
+            dist.setEndSpacing(self.shock_spacing_start)
+            dist = self.connectors['out2'].getDistribution(1)
+            dist.setBeginSpacing(self.first_filler_height_tail)
+            dist.setEndSpacing(self.shock_spacing_end)
+            dist = self.connectors['sym1'].getDistribution(1)
+            dist.setEndSpacing(self.first_filler_height_nose)
+            dist = self.connectors['out1'].getDistribution(1)
+            dist.setEndSpacing(self.first_filler_height_tail)
+            dist = self.connectors['boundary_layer'].getDistribution(1)
+            dist.setBeginSpacing(self.nose_spacing_BL)
+            dist = self.connectors['shock'].getDistribution(1)
+            dist.setBeginSpacing(self.nose_spacing_shock)
+   
     def _smooth_firstpass(self):
-        smoothing_iterations = math.ceil(self.seed.grid_sizing.lengthwise_dim)
+        smoothing_iterations = self.seed.grid_sizing.lengthwise_dim
 
         bl_domain = self.domains['boundary_layer']
+        filler_domain = self.domains['filler']
+        # shock_inner_domain = self.domains['shock_inner']
+
         with self.pw.Application.begin("EllipticSolver", bl_domain) as solver:
+            print("\n smoothing boundary layer domain \n")
             bl_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
             bl_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
             bl_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
@@ -892,10 +864,15 @@ class PointwiseGridBuilder:
             bl_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=4)
 
             solver.run(smoothing_iterations)
+            bl_domain.setEllipticSolverAttribute("MultiGridRelaxationFactor", 1e-7)
             self.pw.Display.resetView("-Z")
 
-        filler_domain = self.domains['filler']
+        with self.pw.Application.begin("Modify", self.connectors['boundary_layer']) as m:
+            dist = self.connectors['boundary_layer'].getDistribution(1)
+            dist.setBeginSpacing(self.nose_spacing_BL)
+
         with self.pw.Application.begin("EllipticSolver", filler_domain) as solver:
+            print("\n smoothing intermediate domain \n")
             filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Adjacent", edge=1)
             filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
             filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
@@ -904,40 +881,27 @@ class PointwiseGridBuilder:
             filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
             filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=2)
 
-            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Adjacent", edge=3)
+            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
             filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
             filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
 
             filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
             filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=4)
+            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Floating", edge=4)
 
-            solver.run(smoothing_iterations)
+        with self.pw.Application.begin("EllipticSolver", bl_domain) as solver:
+            bl_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=3)
+
+        with self.pw.Application.begin("EllipticSolver", [bl_domain,filler_domain]) as solver:
+            solver.run("Initialize")
+            solver.run(4*smoothing_iterations)
             self.pw.Display.resetView("-Z")
+            filler_domain.setEllipticSolverAttribute("MultiGridRelaxationFactor", 1e-7)
 
-        shock_inner_domain = self.domains['shock_inner']
-        with self.pw.Application.begin("EllipticSolver", shock_inner_domain) as solver:
-            shock_inner_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
-            shock_inner_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
-            shock_inner_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
-            
-            shock_inner_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
-            shock_inner_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
-            shock_inner_domain.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=2)
-
-            shock_inner_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
-            shock_inner_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
-            shock_inner_domain.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-
-            shock_inner_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
-            shock_inner_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-            shock_inner_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=4)
-
-            solver.run(smoothing_iterations*10)
-            self.pw.Display.resetView("-Z")
 
         shock_outer_domain = self.domains['shock_outer']
         with self.pw.Application.begin("EllipticSolver", shock_outer_domain) as solver:
+            print("\n smoothing outer domain \n")
             shock_outer_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Adjacent", edge=1)
             shock_outer_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
             shock_outer_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
@@ -953,545 +917,11 @@ class PointwiseGridBuilder:
             shock_outer_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
             shock_outer_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
             shock_outer_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=4)
+            solver.run("Initialize")
 
+        with self.pw.Application.begin("EllipticSolver", [filler_domain,shock_outer_domain]) as solver:
             solver.run(smoothing_iterations)
             self.pw.Display.resetView("-Z")
-
-    def _smooth_secondpass(self):
-
-        smoothing_iterations = math.ceil(self.seed.grid_sizing.lengthwise_dim)
-        bl_domain = self.domains['boundary_layer']
-        filler_domain = self.domains['filler']
-        shock_inner_domain = self.domains['shock_inner']
-        shock_outer_domain = self.domains['shock_outer']
-
-    
-        # freeze important domains
-        with self.pw.Application.begin("EllipticSolver", self.domains['shock_inner']) as solver:
-            self.domains['shock_inner'].setEllipticSolverAttribute("MultiGridRelaxationFactor", 1e-7)
-        with self.pw.Application.begin("EllipticSolver", self.domains['boundary_layer']) as solver:
-            self.domains['boundary_layer'].setEllipticSolverAttribute("MultiGridRelaxationFactor", 1e-7)
-
-        with self.pw.Application.begin("EllipticSolver", filler_domain) as solver:
-            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Adjacent", edge=1)
-            filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
-            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
-            
-            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
-            filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
-            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=2)
-
-            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Adjacent", edge=3)
-            filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
-            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=3)
-
-            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
-            filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Floating", edge=4)
-
-        with self.pw.Application.begin("EllipticSolver", [filler_domain,bl_domain,shock_inner_domain]) as solver:
-            solver.run(smoothing_iterations)
-            self.pw.Display.resetView("-Z")
-
-
-        with self.pw.Application.begin("EllipticSolver", shock_outer_domain) as solver:
-            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Adjacent", edge=1)
-            filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
-            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
-            
-            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
-            filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
-            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=2)
-
-            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Adjacent", edge=3)
-            filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
-            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-
-            filler_domain.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
-            filler_domain.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-            filler_domain.setEllipticSolverAttribute("EdgeConstraint", "Floating", edge=4)
-
-        with self.pw.Application.begin("EllipticSolver", [shock_inner_domain,shock_outer_domain]) as solver:
-            solver.run(smoothing_iterations)
-            self.pw.Display.resetView("-Z")
-
-    def _calculate_shock_scaling(self):
-        """Calculate shock scaling from geometry and push_ratio"""
-        self._print_step(4, "Calculate shock scaling")
-        
-        RAMC_L = self.seed.geometry.total_length_m
-        RAMC_R = self.seed.geometry.nose_radius_m
-        RAMC_angle = math.radians(self.seed.geometry.cone_angle_deg)
-        push_ratio = self.seed.grid_sizing.push_ratio
-        
-        # Use trimmed shock points
-        x_shock_0 = self.shock_points[0][0]
-        y_shock_L = self.shock_points[-1][1]
-        
-        y_ramc_tail = (RAMC_R * math.cos(RAMC_angle) + 
-                    math.tan(RAMC_angle) * (RAMC_L - RAMC_R * (1 - math.sin(RAMC_angle))))
-        
-        # Updated scaling formulas
-        self.shock_scale_x = (RAMC_L + abs(x_shock_0) * push_ratio) / RAMC_L
-    
-        self.shock_scale_y = (y_shock_L + (y_shock_L - y_ramc_tail) * push_ratio) / y_shock_L
-        
-        # Z scaling
-        self.shock_scale_z = 1.0
-        
-        if self.shock_scale_x <= 0:
-            raise ValueError(f"Invalid x scaling: {self.shock_scale_x:.6f} (must be > 0)")
-        
-        if self.shock_scale_y <= 0:
-            raise ValueError(f"Invalid y scaling: {self.shock_scale_y:.6f} (must be > 0)")
-        
-        if self.verbose:
-            print(f"  Shock scaling (push_ratio={push_ratio}):")
-            print(f"    x_shock[0]: {x_shock_0:.6f} m")
-            print(f"    y_shock[-1]: {y_shock_L:.6f} m")
-            print(f"    y_ramc_tail: {y_ramc_tail:.6f} m")
-            print(f"    scale_x: {self.shock_scale_x:.6f}")
-            print(f"    scale_y: {self.shock_scale_y:.6f}")
-            print(f"    scale_z: {self.shock_scale_z:.6f}")
-
-    def _define_geometry_points(self):
-        """Define all geometry points following structured_shock_viscous.py pattern"""
-        self._print_step(5, "Define geometry points")
-        
-        RAMC_L = self.seed.geometry.total_length_m
-        RAMC_R = self.seed.geometry.nose_radius_m
-        RAMC_angle = math.radians(self.seed.geometry.cone_angle_deg)
-        
-        # Shock data already trimmed in _load_inputs()
-        self.selected_shock_points = self.shock_points.copy()
-        
-        # Set first point y to zero
-        self.selected_shock_points[0] = (self.selected_shock_points[0][0], 0.0, self.selected_shock_points[0][2])
-        
-        # Define points (matching structured_shock_viscous.py naming)
-        self.pt1 = (0, 0, 0)
-        self.pt2 = self.selected_shock_points[0]
-        self.pt5 = self.selected_shock_points[-1]
-        self.pt7 = (RAMC_L, 0, 0)
-        self.pt8 = (RAMC_R, 0, 0)
-        
-        # RAMC tail surface
-        self.pt6 = (RAMC_L, 
-                    RAMC_R * math.cos(RAMC_angle) + math.tan(RAMC_angle) * (RAMC_L - RAMC_R * (1 - math.sin(RAMC_angle))), 
-                    0)
-        
-        # Scaled shock points (matching formula from structured_shock_viscous.py)
-        # pt4 = (pt5[0], pt5[1]*SHOCK_SCALE_Y, pt5[2])
-        self.pt4 = (self.pt5[0], self.pt5[1] * self.shock_scale_y, self.pt5[2])
-        
-        # pt3 = ((pt2[0]-RAMC_L)*SHOCK_SCALE_X + RAMC_L, pt2[1], pt2[2])
-        self.pt3 = ((self.pt2[0] - RAMC_L) * self.shock_scale_x + RAMC_L, self.pt2[1], self.pt2[2])
-        
-        if self.verbose:
-            print(f"  Geometry points defined:")
-            print(f"    pt1 (origin):        {self.pt1}")
-            print(f"    pt2 (shock nose):    {self.pt2}")
-            print(f"    pt3 (scaled shock nose): {self.pt3}")
-            print(f"    pt5 (shock tail):    {self.pt5}")
-            print(f"    pt4 (scaled shock tail): {self.pt4}")
-    
-    def _create_ramc_geometry(self):
-        """Build RAMC geometry (following structured_shock_viscous.py)"""
-        self._print_step(6, "Create RAMC geometry")
-        
-        if self.verbose:
-            print(f"  RAMC geometry:")
-            print(f"    Length: {self.seed.geometry.total_length_m} m")
-            print(f"    Nose radius: {self.seed.geometry.nose_radius_m} m")
-            print(f"    Cone angle: {self.seed.geometry.cone_angle_deg}°")
-        
-        self.pw.Connector.setDefault("Dimension", 50)
-        
-        with self.pw.Application.begin("Create") as creator:
-            # Centerline
-            centerline_seg = self.pw.SegmentSpline()
-            centerline_seg.addPoint(self.pt1)
-            centerline_seg.addPoint(self.pt7)
-            centerline_con = self.pw.Connector()
-            centerline_con.addSegment(centerline_seg)
-            centerline_con.calculateDimension()
-            self.connectors['centerline'] = centerline_con
-            
-            # Blunt nose
-            bluntnose_seg = self.pw.SegmentCircle()
-            bluntnose_seg.addPoint(self.pt1)
-            bluntnose_seg.addPoint(self.pt8)
-            bluntnose_seg.setEndAngle(81)
-            bluntnose_seg.flipArc()
-            bluntnose_con = self.pw.Connector()
-            bluntnose_con.addSegment(bluntnose_seg)
-            bluntnose_con.calculateDimension()
-            self.connectors['bluntnose'] = bluntnose_con
-            
-            # Get position at end of arc
-            pt9 = bluntnose_seg.getPosition(1, arc=True)
-            
-            # Cone
-            cone_seg = self.pw.SegmentSpline()
-            cone_seg.addPoint(pt9)
-            cone_seg.addPoint(self.pt6)
-            cone_con = self.pw.Connector()
-            cone_con.addSegment(cone_seg)
-            cone_con.calculateDimension()
-            self.connectors['cone'] = cone_con
-            
-            # Base
-            base_seg = self.pw.SegmentSpline()
-            base_seg.addPoint(self.pt6)
-            base_seg.addPoint(self.pt7)
-            base_con = self.pw.Connector()
-            base_con.addSegment(base_seg)
-            base_con.calculateDimension()
-            self.connectors['base'] = base_con
-        
-        # Join arc and cone
-        self.pw.Connector.join((self.connectors['bluntnose'], self.connectors['cone']))
-        self.pw.Display.resetView("-Z")
-        
-        if self.verbose:
-            print(f"  ✓ RAMC geometry created")
-
-    def _create_shock_spline(self):
-        """Create shock spline (following structured_shock_viscous.py)"""
-        self._print_step(7, "Create shock spline")
-        
-        if self.verbose:
-            print(f"  Using {len(self.selected_shock_points)} shock points")
-        
-        self.pw.Connector.setDefault("Dimension", 50)
-        
-        # Create shock connector
-        with self.pw.Application.begin("Create") as creator:
-            shock_seg = self.pw.SegmentSpline()
-            for pt in self.selected_shock_points:
-                shock_seg.addPoint(pt)
-            shock_con = self.pw.Connector()
-            shock_con.addSegment(shock_seg)
-            shock_con.calculateDimension()
-            shock_con.setName("shock_connector")
-            self.connectors['shock'] = shock_con
-        
-        # Copy and scale (outside Create mode)
-        if self.verbose:
-            print(f"  Copying and scaling shock spline")
-        
-        self.pw.Application.setClipboard(self.connectors['shock'])
-        with self.pw.Application.begin("Paste") as paste_mode:
-            outer_con = paste_mode.getEntities()[0]
-            outer_con.setName("outer_connector")
-            with self.pw.Application.begin("Modify", outer_con) as modify_mode:
-                transform = Transform.scaling(
-                    [self.shock_scale_x, self.shock_scale_y, self.shock_scale_z],
-                    anchor=self.pt7
-                )
-                self.pw.Entity.transform(transform, modify_mode.getEntities())
-        self.connectors['outer'] = outer_con
-        
-        self.pw.Display.resetView("-Z")
-        
-        if self.verbose:
-            print(f"  ✓ Shock spline created and scaled")
-    
-    def _create_boundary_connectors(self):
-        """Create symmetry and outflow boundary connectors"""
-        self._print_step(8, "Create boundary connectors")
-        
-        self.pw.Connector.setDefault("Dimension", 10)
-        
-        with self.pw.Application.begin("Create") as creator:
-            # Symmetry inner
-            sym_seg_inner = self.pw.SegmentSpline()
-            sym_seg_inner.addPoint(self.pt1)
-            sym_seg_inner.addPoint(self.pt2)
-            sym_con_inner = self.pw.Connector()
-            sym_con_inner.addSegment(sym_seg_inner)
-            sym_con_inner.calculateDimension()
-            self.connectors['sym_inner'] = sym_con_inner
-            
-            # Symmetry outer
-            sym_seg_outer = self.pw.SegmentSpline()
-            sym_seg_outer.addPoint(self.pt2)
-            sym_seg_outer.addPoint(self.pt3)
-            sym_con_outer = self.pw.Connector()
-            sym_con_outer.addSegment(sym_seg_outer)
-            sym_con_outer.calculateDimension()
-            self.connectors['sym_outer'] = sym_con_outer
-            
-            # Outflow inner
-            out_seg_inner = self.pw.SegmentSpline()
-            out_seg_inner.addPoint(self.pt6)
-            out_seg_inner.addPoint(self.pt5)
-            out_con_inner = self.pw.Connector()
-            out_con_inner.addSegment(out_seg_inner)
-            out_con_inner.calculateDimension()
-            self.connectors['out_inner'] = out_con_inner
-            
-            # Outflow outer
-            out_seg_outer = self.pw.SegmentSpline()
-            out_seg_outer.addPoint(self.pt5)
-            out_seg_outer.addPoint(self.pt4)
-            out_con_outer = self.pw.Connector()
-            out_con_outer.addSegment(out_seg_outer)
-            out_con_outer.calculateDimension()
-            self.connectors['out_outer'] = out_con_outer
-        
-        self.pw.Display.resetView("-Z")
-        
-        if self.verbose:
-            print(f"  ✓ Boundary connectors created")
-    
-    def _setup_mesh_spacing(self):
-        """Configure mesh spacing"""
-        self._print_step(9, "Setup mesh spacing")
-        
-        lengthwise_dim = self.seed.grid_sizing.lengthwise_dim
-        inner_dim = self.seed.grid_sizing.shock_to_body_points
-        outer_dim = self.seed.grid_sizing.shock_to_edge_points
-        
-        RAMC_R = self.seed.geometry.nose_radius_m
-
-        MIN_WALL = self.first_cell_height_m if self.seed.physics.ivisc else 0.0
-        MIN_SHOCK = self.seed.grid_sizing.shock_spacing
-        MIN_NOSE = self.seed.grid_sizing.body_nose_spacing
-        SHOCK_NOSE_SCALE = (abs(self.pt2[0])+RAMC_R)/(abs(self.pt1[0])+RAMC_R)*1.2
-        OUTER_NOSE_SCALE = (abs(self.pt3[0])+RAMC_R)/(abs(self.pt1[0])+RAMC_R)*1.3
-
-        DOWNSTREAM_GROWTH_BODY = self.seed.grid_sizing.downstream_growth_factor_body
-        DOWNSTREAM_GROWTH_SHOCK = self.seed.grid_sizing.downstream_growth_factor_shock
-        
-        if self.verbose:
-            print(f"  Setting dimensions and spacing")
-        
-        # Set dimensions
-        with self.pw.Application.begin("Modify", self.connectors['bluntnose']) as m:
-            self.connectors['bluntnose'].setDimension(lengthwise_dim)
-        with self.pw.Application.begin("Modify", self.connectors['shock']) as m:
-            self.connectors['shock'].setDimension(lengthwise_dim)
-        with self.pw.Application.begin("Modify", self.connectors['outer']) as m:
-            self.connectors['outer'].setDimension(lengthwise_dim)
-        with self.pw.Application.begin("Modify", self.connectors['sym_inner']) as m:
-            self.connectors['sym_inner'].setDimension(inner_dim)
-        with self.pw.Application.begin("Modify", self.connectors['out_inner']) as m:
-            self.connectors['out_inner'].setDimension(inner_dim)
-        with self.pw.Application.begin("Modify", self.connectors['sym_outer']) as m:
-            self.connectors['sym_outer'].setDimension(outer_dim)
-        with self.pw.Application.begin("Modify", self.connectors['out_outer']) as m:
-            self.connectors['out_outer'].setDimension(outer_dim)
-        
-        # Apply Tanh distributions
-        for con_name in ['bluntnose', 'shock', 'outer']:
-            with self.pw.Application.begin("Modify", self.connectors[con_name]) as m:
-                self.connectors[con_name].replaceDistribution(1, self.pw.DistributionTanh())
-        
-
-        # Set spacing at nose
-        with self.pw.Application.begin("Modify", self.connectors['bluntnose']) as m:
-            dist = self.connectors['bluntnose'].getDistribution(1)
-            dist.setBeginSpacing(MIN_NOSE)
-        
-        with self.pw.Application.begin("Modify", self.connectors['shock']) as m:
-            dist = self.connectors['shock'].getDistribution(1)
-            dist.setBeginSpacing(MIN_NOSE * SHOCK_NOSE_SCALE)
-        
-        with self.pw.Application.begin("Modify", self.connectors['outer']) as m:
-            dist = self.connectors['outer'].getDistribution(1)
-            dist.setBeginSpacing(MIN_NOSE * OUTER_NOSE_SCALE)
-
-        print(MIN_NOSE*SHOCK_NOSE_SCALE)        
-
-        # Set spacing at shock
-        with self.pw.Application.begin("Modify", self.connectors['sym_inner']) as m:
-            dist = self.connectors['sym_inner'].getDistribution(1)
-            dist.setEndSpacing(MIN_SHOCK)
-        
-        with self.pw.Application.begin("Modify", self.connectors['sym_outer']) as m:
-            dist = self.connectors['sym_outer'].getDistribution(1)
-            dist.setBeginSpacing(MIN_SHOCK)
-        
-        with self.pw.Application.begin("Modify", self.connectors['out_inner']) as m:
-            dist = self.connectors['out_inner'].getDistribution(1)
-            dist.setEndSpacing(MIN_SHOCK*DOWNSTREAM_GROWTH_SHOCK)
-        
-        with self.pw.Application.begin("Modify", self.connectors['out_outer']) as m:
-            dist = self.connectors['out_outer'].getDistribution(1)
-            dist.setBeginSpacing(MIN_SHOCK*DOWNSTREAM_GROWTH_SHOCK)
-        
-
-        # Set wall spacing (only if viscous)
-        if self.seed.physics.ivisc == 1 and MIN_WALL > 0:
-            with self.pw.Application.begin("Modify", self.connectors['out_inner']) as m:
-                dist = self.connectors['out_inner'].getDistribution(1)
-                dist.setBeginSpacing(MIN_WALL*DOWNSTREAM_GROWTH_BODY)
-            
-            with self.pw.Application.begin("Modify", self.connectors['sym_inner']) as m:
-                dist = self.connectors['sym_inner'].getDistribution(1)
-                dist.setBeginSpacing(MIN_WALL)
-        else:
-            with self.pw.Application.begin("Modify", self.connectors['out_inner']) as m:
-                dist = self.connectors['out_inner'].getDistribution(1)
-                newspacing = 2*self.connectors['sym_inner'].getAverageSpacing()
-                dist.setBeginSpacing(newspacing)
-
-        
-        if self.verbose:
-            print(f"  ✓ Mesh spacing configured")
-    
-    def _create_2d_domains(self):
-        """Generate 2D structured domains"""
-        self._print_step(10, "Create 2D domains")
-        
-        self.pw.Application.setGridPreference("Structured")
-        
-        with self.pw.Application.begin("Create") as creator:
-            # Inner domain
-            edge1 = self.pw.Edge()
-            edge1.addConnector(self.connectors['bluntnose'])
-            edge2 = self.pw.Edge()
-            edge2.addConnector(self.connectors['sym_inner'])
-            edge3 = self.pw.Edge()
-            edge3.addConnector(self.connectors['shock'])
-            edge4 = self.pw.Edge()
-            edge4.addConnector(self.connectors['out_inner'])
-            domain1 = self.pw.DomainStructured()
-            domain1.addEdge(edge1)
-            domain1.addEdge(edge2)
-            domain1.addEdge(edge3)
-            domain1.addEdge(edge4)
-            self.domains['inner'] = domain1
-            
-            # Outer domain
-            edge1 = self.pw.Edge()
-            edge1.addConnector(self.connectors['shock'])
-            edge2 = self.pw.Edge()
-            edge2.addConnector(self.connectors['sym_outer'])
-            edge3 = self.pw.Edge()
-            edge3.addConnector(self.connectors['outer'])
-            edge4 = self.pw.Edge()
-            edge4.addConnector(self.connectors['out_outer'])
-            domain2 = self.pw.DomainStructured()
-            domain2.addEdge(edge1)
-            domain2.addEdge(edge2)
-            domain2.addEdge(edge3)
-            domain2.addEdge(edge4)
-            self.domains['outer'] = domain2
-        
-        self.pw.Display.resetView("-Z")
-        
-        if self.verbose:
-            print(f"  ✓ 2D domains created")
-    
-    def _smooth_domains(self):
-        """Smooth domains with elliptic solver"""
-        self._print_step(11, "Smooth domains")
-
-        with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
-            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=3)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
-
-            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-            
-            # allows points to slide to get to more optimal spacing
-            self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=1)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-
-            solver.run(2*self.seed.grid_sizing.lengthwise_dim)
-
-        with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
-            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingBlend", 20, edge=1)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeSpacingBlend", 20, edge=3)
-        
-        with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
-            self.domains['inner'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=1)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=2)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=3)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=4)
-        with self.pw.Application.begin("EllipticSolver", (self.domains['outer'])) as solver:
-            self.domains['outer'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=1)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=2)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=3)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeControl", "HilgenstockWhite", edge=4)
-
-
-        with self.pw.Application.begin("EllipticSolver", (self.domains['inner'])) as solver:
-            # fix points in place to allow edge angle blending to work
-            self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=3)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
-            # apply orthogonal blending
-            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleBlend", 20, edge=1)
-            self.domains['inner'].setEllipticSolverAttribute("EdgeAngleBlend", 20, edge=3)
-
-            solver.run(500)
-
-        with self.pw.Application.begin("EllipticSolver", (self.domains['outer'])) as solver:
-            self.domains['outer'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Interpolate", edge=1)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
-
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=3)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleBlend", 20, edge=1)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-            solver.run(500)  
-
-    def _smooth_domains_v2(self):
-        """
-        Smooth domains with subgrid-based elliptic solver (v2).
-        
-        Independent of _smooth_domains() - can be called alternatively.
-        """
-        self._print_step(11, "Smooth domains (v2 - subgrid method)")
-
-        # === Inner Domain with Subgrid ===
-        with self.pw.Application.begin("EllipticSolver", (self.domains['inner'],)) as solver:
-            # Create subgrid with hardcoded bounds
-            # {104, 1} = lower bound (i, j), {600, 70} = upper bound (i, j)
-            subgrid = self.domains['inner'].createSubGrid((104, 1), (600, 70))
-            
-            # First pass: Adjacent spacing on edge 4, Orthogonal constraint on edge 1
-            subgrid.setEllipticSolverAttribute("EdgeSpacingCalculation", "Adjacent", edge=4)
-            subgrid.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=1)
-            
-            solver.setActiveSubGrids(self.domains['inner'], [self.domains['inner'].getSubGrid(1)])
-            solver.run(100)
-            
-            # Second pass: Current spacing on edge 3
-            subgrid.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
-            
-            solver.setActiveSubGrids(self.domains['inner'], [self.domains['inner'].getSubGrid(1)])
-            solver.run(100)
-            
-            # Third pass: Full domain smoothing
-            solver.setActiveSubGrids(self.domains['inner'], [])
-            solver.run(1)
-
-        # === Outer Domain (Full Domain) ===
-        with self.pw.Application.begin("EllipticSolver", (self.domains['outer'],)) as solver:
-            # Set orthogonal angle calculation for edges 1, 2, 3
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
-            
-            # Orthogonal constraint on edge 3
-            self.domains['outer'].setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
-            
-            # Interpolate angle on edge 4
-            self.domains['outer'].setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
-            
-            solver.run(100)
 
     def _extrude_to_3d(self):
         """Extrude to 3D with rotation"""
@@ -1499,17 +929,20 @@ class PointwiseGridBuilder:
         
         extrusion_angle = self.seed.grid_sizing.extrusion_angle_deg
         
+        # Get all domains as tuple
+        all_domains = tuple(self.domains.values())
+        
+        if not all_domains:
+            raise ValueError("No domains found in self.domains")
+        
         # Translate
-        with self.pw.Application.begin("Modify", 
-                                       (self.domains['inner'], self.domains['outer'])) as m:
+        with self.pw.Application.begin("Modify", all_domains) as m:
             transform = Transform.translation([0, 0.001, 0])
             self.pw.Entity.transform(transform, m.getEntities())
         
         # Create unstructured faces and extrude block
         with self.pw.Application.begin("Create") as creator:
-            face_unstructured = self.pw.FaceUnstructured.createFromDomains(
-                (self.domains['inner'], self.domains['outer'])
-            )
+            face_unstructured = self.pw.FaceUnstructured.createFromDomains(all_domains)
             face1 = face_unstructured[0]
             block1 = self.pw.BlockExtruded()
             block1.addFace(face1)
@@ -1522,9 +955,6 @@ class PointwiseGridBuilder:
             self.block.setExtrusionSolverAttribute("RotateAxisEnd", (-1, 0, 0))
             self.block.setExtrusionSolverAttribute("RotateAngle", extrusion_angle)
             extrusion.run(1)
-        
-        if self.verbose:
-            print(f"  ✓ 3D block extruded ({extrusion_angle}° rotation)")
     
     def _assign_boundary_conditions(self):
         """Assign boundary conditions"""
@@ -1534,13 +964,13 @@ class PointwiseGridBuilder:
         wall_bc = self.pw.BoundaryCondition.create()
         wall_bc.setName("wall")
         wall_bc.setPhysicalType("Wall")
-        wall_bc.apply((self.block, self.pw.GridEntity.getByName("dom-3")))
+        wall_bc.apply((self.block, self.pw.GridEntity.getByName("dom-5")))
         
         # Symmetry BC
         sym_bc = self.pw.BoundaryCondition.create()
         sym_bc.setName("sym")
         sym_bc.setPhysicalType("Symmetry")
-        for dom_name in ["dom-1", "dom-2", "dom-4", "dom-5", "dom-9", "dom-10"]:
+        for dom_name in ["dom-1", "dom-2", "dom-4", "dom-13", "dom-14", "dom-15", "dom-8", "dom-7", "dom-6"]:
             try:
                 sym_bc.apply((self.block, self.pw.GridEntity.getByName(dom_name)))
             except:
@@ -1550,13 +980,13 @@ class PointwiseGridBuilder:
         inflow_bc = self.pw.BoundaryCondition.create()
         inflow_bc.setName("inflow")
         inflow_bc.setPhysicalType("Velocity Inlet")
-        inflow_bc.apply((self.block, self.pw.GridEntity.getByName("dom-6")))
+        inflow_bc.apply((self.block, self.pw.GridEntity.getByName("dom-9")))
         
         # Outflow BC
         outflow_bc = self.pw.BoundaryCondition.create()
         outflow_bc.setName("outflow")
         outflow_bc.setPhysicalType("Outflow")
-        for dom_name in ["dom-7", "dom-8"]:
+        for dom_name in ["dom-10", "dom-11", "dom-12"]:
             try:
                 outflow_bc.apply((self.block, self.pw.GridEntity.getByName(dom_name)))
             except:
@@ -1567,9 +997,6 @@ class PointwiseGridBuilder:
         fluid_vc.setName("fluid")
         fluid_vc.setPhysicalType("Fluid")
         fluid_vc.apply(self.block)
-        
-        if self.verbose:
-            print(f"  ✓ Boundary conditions assigned")
     
     def _export_grid(self) -> Tuple[Path, Path]:
         """Export to CAS and PW files using absolute paths"""
@@ -1579,30 +1006,21 @@ class PointwiseGridBuilder:
         cas_path = (self.case_dir / "grid.cas").resolve()
         pw_path = (self.case_dir / "grid.pw").resolve()
         
-        if self.verbose:
-            print(f"  Exporting CAS: {cas_path}")
-        
         with self.pw.Application.begin("CaeExport") as export_mode:
             export_mode.addAllEntities()
             export_mode.initialize(str(cas_path), strict=True, type="CAE")
             export_mode.verify()
             export_mode.write()
         
-        if self.verbose:
-            print(f"  Saving PW: {pw_path}")
         
         self.pw.Application.save(str(pw_path))
         
-        if self.verbose:
-            print(f"  ✓ Grid exported")
-            print(f"    CAS: {cas_path}")
-            print(f"    PW:  {pw_path}")
-        
         return cas_path, pw_path
 
-    def _save_grid(self):
-        self.pw.Application.save("C:\\Users\\zduro\\Downloads\\savedgrid.pw")
-        print("\n SAVED GRID \n")
+    def _save_grid_2D(self):
+        path_2D = (self.case_dir / "2D_grid.pw").resolve()
+        self.pw.Application.save(str(path_2D))
+        print("saved 2D_grid.pw")
 
     def _cleanup(self):
         """Close Pointwise"""
@@ -1624,8 +1042,8 @@ class PointwiseGridBuilder:
             print(f"\n[{step_num}] {title}")
     
     def _extract_grid_quality_metrics(self) -> Dict:
-        """Extract grid quality metrics from 2D domains using Pointwise Examine"""
-        self._print_step(12,"Extract grid quality metrics")
+        """Extract grid quality metrics from all 2D domains using Pointwise Examine"""
+        self._print_step(12, "Extract grid quality metrics")
         
         metrics = {
             'quad_cell_count': None,
@@ -1636,31 +1054,36 @@ class PointwiseGridBuilder:
         }
         
         try:
-            # Total quad cells
-            quad_count = (self.domains['inner'].getQuadrangleCellCount() + 
-                        self.domains['outer'].getQuadrangleCellCount())
+            # Get all domains as tuple
+            all_domains = tuple(self.domains.values())
+            
+            if not all_domains:
+                raise ValueError("No domains found in self.domains")
+            
+            # Total quad cells from all domains
+            quad_count = sum(domain.getQuadrangleCellCount() for domain in all_domains)
             metrics['quad_cell_count'] = quad_count
             
             # Domain Skew (Equiangle deviation)
             with self.pw.Examine("DomainSkewEquiangle") as exam:
-                exam.addEntity((self.domains['inner'], self.domains['outer']))
+                exam.addEntity(all_domains)
                 exam.examine()
                 metrics['skew_equiangle_max'] = exam.getMaximum()
             
             # Domain Area Ratio
             with self.pw.Examine("DomainAreaRatio") as exam:
-                exam.addEntity((self.domains['inner'], self.domains['outer']))
+                exam.addEntity(all_domains)
                 exam.examine()
                 metrics['area_ratio_max'] = exam.getMaximum()
             
             # Domain Aspect Ratio
             with self.pw.Examine("DomainAspectRatio") as exam:
-                exam.addEntity((self.domains['inner'], self.domains['outer']))
+                exam.addEntity(all_domains)
                 exam.examine()
                 metrics['aspect_ratio_max'] = exam.getMaximum()
             
             if self.verbose:
-                print(f"  Grid quality metrics:")
+                print(f"  Grid quality metrics ({len(all_domains)} domains):")
                 print(f"    Quad cells:        {metrics['quad_cell_count']:,}")
                 print(f"    Skew (equiangle):  {metrics['skew_equiangle_max']:.6f}")
                 print(f"    Area ratio:        {metrics['area_ratio_max']:.6f}")

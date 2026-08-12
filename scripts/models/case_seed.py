@@ -53,7 +53,6 @@ class GridSizingParameters:
     shock_offset_out_x: float
     shock_x_y_scale: float
     shock_offset_in_x_factor: float
-    first_grid_height_start: float
     shock_spacing_start: float
     nose_spacing_wall: float
     boundary_layer_dim: int
@@ -263,7 +262,6 @@ class CaseSeed:
                 'shock_offset_out_x': self.grid_sizing.shock_offset_out_x,
                 'shock_x_y_scale': self.grid_sizing.shock_x_y_scale,
                 'shock_offset_in_x_factor': self.grid_sizing.shock_offset_in_x_factor,
-                'first_grid_height_start': self.grid_sizing.first_grid_height_start,
                 'shock_spacing_start': self.grid_sizing.shock_spacing_start,
                 'nose_spacing_wall': self.grid_sizing.nose_spacing_wall,
                 'boundary_layer_dim': self.grid_sizing.boundary_layer_dim,
@@ -383,8 +381,6 @@ class CaseSeed:
             errors['shock_x_y_scale'] = "Must be > 0"
         if self.grid_sizing.shock_offset_in_x_factor < 0:
             errors['shock_offset_in_x_factor'] = "Must be >= 0"
-        if self.grid_sizing.first_grid_height_start <= 0:
-            errors['first_grid_height_start'] = "Must be > 0"
         if self.grid_sizing.shock_spacing_start <= 0:
             errors['shock_spacing_start'] = "Must be > 0"
         if self.grid_sizing.nose_spacing_wall <= 0:

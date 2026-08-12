@@ -464,8 +464,6 @@ class TecplotBatchRunner:
             'figures': figures,
         }
     
-
-
     def create_contour_plot(
         self,
         var_index: int,
@@ -605,9 +603,6 @@ class TecplotBatchRunner:
             tp.active_frame().plot().streamtraces.timing.reset_delta()
             tp.active_frame().plot().streamtraces.rod_ribbon.width = 0.00625103
             tp.active_frame().plot().show_streamtraces = True
-
-            # [0.178075, 0.311819, -0.0222284]
-            # [0.00177372, 0.135616, -0.00926273]
 
             start_position = [-0.02, 0.005, -0.00025]
             end_position = [0.1, 0.25, -0.013]
