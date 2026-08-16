@@ -276,6 +276,11 @@ def main():
                 
                 # Count nodes in boundary layer
                 print('  Counting nodes in boundary layer...')
+
+                # print(fvs_data['distance_from_wall'])
+                # print(BLTs)
+                # print(n_x)
+
                 bl_node_counts = count_nodes_in_BL(
                     distance_from_wall=fvs_data['distance_from_wall'],
                     BLTs=BLTs,

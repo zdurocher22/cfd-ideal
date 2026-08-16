@@ -144,7 +144,7 @@ class PointwiseGridBuilder:
                         'cone_angle_deg': self.seed.geometry.cone_angle_deg,
                     },
 
-                    'grid_sizing': self.seed.grid_sizing,
+                    'grid_sizing': vars(self.seed.grid_sizing),
 
                     'physics': {
                         'ivisc': self.seed.physics.ivisc,

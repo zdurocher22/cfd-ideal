@@ -46,21 +46,22 @@ class CaseSeedReader:
             grid_sizing = seed_data.get('grid_sizing', {})
             
             return {
-                'inner_layers': grid_sizing.get('shock_to_body_points'),
-                'outer_layers': grid_sizing.get('shock_to_edge_points'),
+                'inner_layers': grid_sizing.get('boundary_layer_dim')+grid_sizing.get('filler_dim')+grid_sizing.get('shock_inner_dim') - 2,
+                'BL_layers': grid_sizing.get('boundary_layer_dim'),
+                'filler_layers': grid_sizing.get('filler_dim')+grid_sizing.get('shock_inner_dim') - 1,
+                'outer_layers': grid_sizing.get('shock_outer_dim'),
                 'flowwise_points': grid_sizing.get('lengthwise_dim'),
-                'nose_spacing': grid_sizing.get('body_nose_spacing'),
-                'shock_spacing': grid_sizing.get('shock_spacing'),
-                'target_yplus': grid_sizing.get('target_yplus'),
-                'downstream_growth_factor_body': grid_sizing.get('downstream_growth_factor_body'),
-                'downstream_growth_factor_shock': grid_sizing.get('downstream_growth_factor_shock'),
+                'nose_spacing': grid_sizing.get('nose_spacing_wall'),
+                'shock_spacing': grid_sizing.get('shock_spacing_start'),
+                # 'target_yplus': grid_sizing.get('target_yplus'),
+                # 'downstream_growth_factor_body': grid_sizing.get('downstream_growth_factor_body'),
+                'downstream_growth_factor_shock': grid_sizing.get('shock_x_y_scale'),
                 'first_cell_height': grid_sizing.get('user_first_cell_height_m'),
             }
         
         except Exception as e:
             print(f'  WARNING: could not read case seed: {e}')
             return {}
-
 
 class GridMetricsReader:
     """Read grid_metrics.json and extract quality metrics."""
@@ -392,7 +393,6 @@ class ConvergenceReader:
         
         return results
 
-
 # ══════════════════════════════════════════════════════════════════════════════
 # WALL VARIABLES READER
 # ══════════════════════════════════════════════════════════════════════════════
@@ -530,7 +530,6 @@ class WallVariablesReader:
         
         return result_sorted
 
-
 # ══════════════════════════════════════════════════════════════════════════════
 # FIELD DATA STATISTICS EXTRACTOR
 # ══════════════════════════════════════════════════════════════════════════════
@@ -649,7 +648,6 @@ class FieldStatsExtractor:
             )
         
         return results
-
 
 # ══════════════════════════════════════════════════════════════════════════════
 # FVS READER FOR CELLS IN BL PLOT
@@ -888,6 +886,16 @@ class FVSInnerDomainReader:
         print(f'    Min: {distance_from_wall.min():.6e}')
         print(f'    Max: {distance_from_wall.max():.6e}')
         print(f'    Wall (j=0): {distance_from_wall[:5, 0]} (should be ~0)')
+
+        import pandas as pd
+        df = pd.DataFrame(x_grid)
+        df.to_excel('x.xlsx', index=False, header=False)
+
+        df = pd.DataFrame(y_grid)
+        df.to_excel('y.xlsx', index=False, header=False)
+
+        df = pd.DataFrame(distance_from_wall)
+        df.to_excel('d.xlsx', index=False, header=False)
         
         return distance_from_wall
     
@@ -945,50 +953,74 @@ class FVSInnerDomainReader:
 def count_nodes_in_BL(distance_from_wall: np.ndarray, BLTs: np.ndarray, 
                       n_x: int) -> np.ndarray:
     """
-    Count nodes in boundary layer at each wall x position.
-    
-    For each flowwise position (i-index), count how many spanwise nodes (j-index)
-    are within the boundary layer thickness (distance_from_wall < BLT).
-    
-    Assumes monotonic increase of distance from wall in spanwise direction
-    (once we exit BL, we stay outside).
-    
+    Diagnostic version: counts nodes inside BL and prints debug info.
+
     Args:
-        distance_from_wall: (n_x, n_y) array of distances from wall
-        BLTs: (n_x,) array of boundary layer thickness at each wall x position
-        n_x: Number of flowwise points
-        
+        distance_from_wall: (n_x, n_y) array
+        BLTs: (n_x,) array (may be cell-centered)
+        n_x: number of flowwise points
+
     Returns:
-        nodes_per_wall_x: (n_x,) array of node count in BL at each wall position
+        nodes_per_wall_x: (n_x,) int array
     """
+
+    # Basic checks
+    distance_from_wall = np.asarray(distance_from_wall)
+    BLTs = np.asarray(BLTs)
+    if distance_from_wall.ndim != 2:
+        raise ValueError(f"distance_from_wall must be 2D, got shape {distance_from_wall.shape}")
     n_y = distance_from_wall.shape[1]
+
+    print("DEBUG: count_nodes_in_BL")
+    print(f"  distance_from_wall.shape = {distance_from_wall.shape}")
+    print(f"  BLTs.shape = {BLTs.shape}, requested n_x = {n_x}, n_y = {n_y}")
+
+    if BLTs.size != n_x:
+        print(f"  WARNING: BLTs length ({BLTs.size}) != n_x ({n_x}). Will use min(BLTs length, n_x).")
+
     nodes_per_wall_x = np.zeros(n_x, dtype=int)
-    
-    print(f'\n{"="*60}')
-    print('COUNTING NODES IN BOUNDARY LAYER')
-    print(f'{"="*60}')
-    
-    # For each wall x position
+
+    # Inspect samples
+    samp_idx = list(range(0, min(5, n_x))) + list(range(max(0, n_x-5), n_x))
+    samp_idx = sorted(set(samp_idx))
+    print(f"  Sample indices for quick inspection: {samp_idx}")
+    print(f"  Sample BLTs: {[float(BLTs[i]) if i < BLTs.size else None for i in samp_idx]}")
+
+    # Loop with diagnostics
     for i in range(n_x):
-        blt = BLTs[i]
-        
-        # Count how many nodes in spanwise direction are within BL
-        count = 0
+        blt = float(BLTs[i]) if i < BLTs.size else None
+        if blt is None or blt <= 0:
+            print(f"  idx {i}: invalid BLT ({blt}), setting count=0")
+            nodes_per_wall_x[i] = 0
+            continue
+
+        row = distance_from_wall[i, :]
+        # Vectorized count (robust)
+        vect_count = int(np.sum(row < blt))
+
+        # Monotonic-break count (original algorithm)
+        count_break = 0
         for j in range(n_y):
-            if distance_from_wall[i, j] < blt:
-                count += 1
+            if row[j] < blt:
+                count_break += 1
             else:
-                break  # Stop counting once outside BL (monotonic assumption)
-        
-        nodes_per_wall_x[i] = count
-    
-    print(f'\nNodes in BL:')
-    print(f'  Min: {nodes_per_wall_x.min()}')
-    print(f'  Max: {nodes_per_wall_x.max()}')
-    print(f'  Mean: {nodes_per_wall_x.mean():.2f}')
-    print(f'  Std: {nodes_per_wall_x.std():.2f}')
-    print(f'\n{"="*60}\n')
-    
+                break
+
+        nodes_per_wall_x[i] = vect_count
+
+        # Diagnostics for a few indices and mismatches
+        if i in samp_idx or vect_count != count_break or vect_count <= 1:
+            # show first few distances
+            preview = ", ".join(f"{val:.3e}" for val in row[:8])
+            # check monotonicity
+            diffs = np.diff(row)
+            is_monotonic = np.all(diffs >= -1e-12)
+
+    # Summary
+    print("\n  SUMMARY nodes_per_wall_x")
+    print(f"    min={nodes_per_wall_x.min()}, max={nodes_per_wall_x.max()}, mean={nodes_per_wall_x.mean():.2f}")
+    print("    Example head(20):", nodes_per_wall_x[:20].tolist())
+
     return nodes_per_wall_x
 
 # ══════════════════════════════════════════════════════════════════════════════

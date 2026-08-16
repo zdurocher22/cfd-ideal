@@ -1,6 +1,6 @@
 case:
   description: "RAM-C at M=23.9, 30km altitude"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\nextgen_high_refinement_nose"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\smallgrid"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -24,14 +24,14 @@ grid_sizing:
   shock_offset_in_x_factor: 0.4
   shock_spacing_start: 0.0001
   nose_spacing_wall: 0.0001
-  boundary_layer_dim: 30
-  shock_outer_dim: 15
-  shock_inner_dim: 40
+  boundary_layer_dim: 15
+  shock_outer_dim: 10
+  shock_inner_dim: 10
   filler_dim: 10
   extrusion_angle_deg: 6.0
-  lengthwise_dim: 800
+  lengthwise_dim: 80
   first_cell_height_method: "user_given"
-  user_first_cell_height_m: 0.0000005
+  user_first_cell_height_m: 0.000005
 
 physics:
   ivisc: 1                    # 0=inviscid, 1=viscous

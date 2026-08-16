@@ -65,7 +65,6 @@ def extract_leftmost_x(fvs_path: Path) -> float:
 
     return float(min(values[:n_points]))
 
-
 def read_line_profile_data(line_path: Path) -> Dict[str, np.ndarray]:
     """Read an exported Tecplot line file into a dict of variable arrays."""
     line_path = Path(line_path)
@@ -112,7 +111,6 @@ def read_line_profile_data(line_path: Path) -> Dict[str, np.ndarray]:
         data = data.reshape(1, -1)
 
     return {name: data[:, idx] for idx, name in enumerate(variable_names)}
-
 
 def generate_line_profile_figures(
     line_data: Dict[str, np.ndarray],
@@ -394,8 +392,6 @@ class TecplotBatchRunner:
         except Exception as e:
             raise RuntimeError(f'Failed to load Tecplot data: {e}')
 
-
-
     def extract_stagnation_line(
         self,
         line_output_path: Optional[Path] = None,
@@ -661,7 +657,6 @@ class TecplotBatchRunner:
             Dict of {variable: output_path}
         """
         return plot_streamtraces(streamtrace_file, self.output_dir, variables)
-
 
 def run_tecplot_batch(
     fvs_path: Path,
