@@ -600,13 +600,13 @@ class TecplotBatchRunner:
             tp.active_frame().plot().streamtraces.rod_ribbon.width = 0.00625103
             tp.active_frame().plot().show_streamtraces = True
 
-            start_position = [-0.02, 0.005, -0.00025]
-            end_position = [0.1, 0.25, -0.013]
+            start_position = [-0.02, 0.005, -0.000025]
+            end_position = [0.1, 0.25, -0.0013]
 
             tp.active_frame().plot().streamtraces.add_rake(start_position,
                 end_position,
                 stream_type=Streamtrace.VolumeLine,
-                num_seed_points=4)
+                num_seed_points=5)
             
             # Extract and save
             tp.macro.execute_command('$!RedrawAll')

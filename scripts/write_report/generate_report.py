@@ -524,10 +524,27 @@ def main():
     try:
         if fvs_grids:
             case_seed_path = config.resolve_file_path('case_seed_path')
+            fvs_path = config.resolve_file_path('fvs_path')
+            
+            # Extract cell-centered flowfield variables
+            cell_variables = {}
+            if fvs_path.exists() and case_seed_path.exists():
+                tecplot_reader = TecplotGridReader(fvs_path, case_seed_path, verbose=False)
+                cell_variables = tecplot_reader.read_cell_centered_variables()
+                if cell_variables:
+                    print(f'  Extracted {len(cell_variables)} cell-centered variables: {", ".join(sorted(cell_variables.keys()))}')
+                else:
+                    print('  No cell-centered variables found or extraction failed')
+            else:
+                print('  Skipping cell-centered variable extraction (fvs_path or case_seed_path missing)')
+            
             exporter = TecplotExcelExporter(processed_dir, verbose=False)
-            success = exporter.export_grids(fvs_grids, case_seed_path, cell_variables=None)
+            success = exporter.export_grids(fvs_grids, case_seed_path, cell_variables=cell_variables if cell_variables else None)
             if success:
-                print(f'  Excel export successful: fvs_grids.xlsx')
+                if cell_variables:
+                    print(f'  Excel export successful: fvs_grids.xlsx (coordinates + {len(cell_variables)} field variables)')
+                else:
+                    print(f'  Excel export successful: fvs_grids.xlsx (coordinates only)')
             else:
                 print('  WARNING: Excel export failed (see log above)')
         else:

@@ -1107,15 +1107,15 @@ class FVSInnerDomainReader:
         print(f'    Max: {distance_from_wall.max():.6e}')
         print(f'    Wall (j=0): {distance_from_wall[:5, 0]} (should be ~0)')
 
-        import pandas as pd
-        df = pd.DataFrame(x_grid)
-        df.to_excel('x.xlsx', index=False, header=False)
+        # import pandas as pd
+        # df = pd.DataFrame(x_grid)
+        # df.to_excel('x.xlsx', index=False, header=False)
 
-        df = pd.DataFrame(y_grid)
-        df.to_excel('y.xlsx', index=False, header=False)
+        # df = pd.DataFrame(y_grid)
+        # df.to_excel('y.xlsx', index=False, header=False)
 
-        df = pd.DataFrame(distance_from_wall)
-        df.to_excel('d.xlsx', index=False, header=False)
+        # df = pd.DataFrame(distance_from_wall)
+        # df.to_excel('d.xlsx', index=False, header=False)
         
         return distance_from_wall
     
@@ -1459,6 +1459,123 @@ class TecplotGridReader:
         except Exception as e:
             logger = logging.getLogger('TecplotGridReader')
             logger.error(f'Error reading field statistics: {e}')
+            return {}
+    
+    def read_cell_centered_variables(self) -> Dict[str, np.ndarray]:
+        """
+        Extract cell-centered flowfield variables and map to 2D grids.
+        
+        Reads the FVS file, identifies cell-centered variables (skip first nodal_entries),
+        reshapes them to 2D cell-centered grids, and returns as dict.
+        
+        Returns:
+            Dict mapping variable name → 2D cell-centered grid array
+            Shape: (flowwise_points - 1, jmax_cell) for each variable
+            Returns empty dict {} on failure (no exceptions raised)
+        """
+        try:
+            from new_tecplot_reader import (
+                split_tecplot_file, parse_tecplot_header, parse_tecplot_data,
+                make_col_to_cellcenter_map, apply_cell_map, setup_logger
+            )
+            
+            logger = setup_logger('TecplotGridReader', self.verbose)
+            
+            # Validate input files
+            if not self.fvs_path.exists():
+                logger.error(f'FVS file not found: {self.fvs_path}')
+                return {}
+            if not self.case_seed_path.exists():
+                logger.error(f'Case seed file not found: {self.case_seed_path}')
+                return {}
+            
+            # Read grid sizing from case_seed.yaml
+            seed_reader = CaseSeedReader(self.case_seed_path)
+            grid_sizing = seed_reader.read_grid_sizing()
+            
+            flowwise_points = grid_sizing.get('flowwise_points')
+            bl_layers = grid_sizing.get('BL_layers')
+            filler_layers = grid_sizing.get('filler_layers')
+            outer_layers = grid_sizing.get('outer_layers')
+            
+            if not all([flowwise_points, bl_layers, filler_layers, outer_layers]):
+                logger.error('Could not read all required grid sizing parameters from case_seed')
+                return {}
+            
+            # Split tecplot file
+            result = split_tecplot_file(self.fvs_path, logger)
+            if result is None:
+                logger.error('Failed to split tecplot file')
+                return {}
+            
+            header_lines, data_lines, _ = result
+            
+            # Parse header
+            header_meta = parse_tecplot_header(header_lines, logger)
+            if header_meta is None:
+                logger.error('Failed to parse header')
+                return {}
+            
+            # Parse data
+            data_dict = parse_tecplot_data(data_lines, header_meta, logger)
+            if data_dict is None:
+                logger.error('Failed to parse data')
+                return {}
+            
+            # Get counts
+            varnames = header_meta.get('varnames', [])
+            nodal_entries = header_meta.get('nodal_entries', 0)
+            cellcentered_entries = header_meta.get('cellcentered_entries', 0)
+            N = header_meta.get('N')
+            E = header_meta.get('E')
+            
+            if not cellcentered_entries or E is None:
+                logger.warning('No cell-centered variables found or E not in header')
+                return {}
+            
+            E = int(E)
+            
+            # Create cell-centered grid mapping
+            map_to_cells, jmax_cell = make_col_to_cellcenter_map(
+                N, E,
+                int(flowwise_points), int(bl_layers),
+                int(filler_layers), int(outer_layers),
+                logger=logger
+            )
+            
+            if map_to_cells is None:
+                logger.error('Failed to create cell-centered grid mapping')
+                return {}
+            
+            # Extract and reshape cell-centered variables
+            cell_grids = {}
+            cell_grid_shape = (int(flowwise_points) - 1, jmax_cell)
+            
+            for var_idx in range(nodal_entries, len(varnames)):
+                varname = varnames[var_idx]
+                if varname not in data_dict:
+                    logger.warning(f'Cell-centered variable {varname} not in data_dict')
+                    continue
+                
+                var_data = data_dict[varname]
+                grid = apply_cell_map(map_to_cells, var_data, cell_grid_shape, logger)
+                
+                if grid is not None:
+                    cell_grids[varname] = grid
+                    logger.debug(f'Mapped cell-centered variable {varname} to shape {grid.shape}')
+                else:
+                    logger.warning(f'Failed to map cell-centered variable {varname}')
+            
+            if cell_grids:
+                logger.info(f'Successfully extracted {len(cell_grids)} cell-centered variables')
+            else:
+                logger.warning('No cell-centered variables could be extracted')
+            
+            return cell_grids
+        
+        except Exception as e:
+            logger = logging.getLogger('TecplotGridReader')
+            logger.error(f'Unexpected error reading cell-centered variables: {e}')
             return {}
 
 
