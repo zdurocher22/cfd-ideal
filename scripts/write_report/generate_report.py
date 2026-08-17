@@ -25,7 +25,8 @@ from datetime import datetime
 # Import our modules
 from config import ConfigLoader
 from readers import (
-    ConvergenceReader, WallVariablesReader, FieldStatsExtractor, InputFileReader, CaseSeedReader, GridMetricsReader, FVSInnerDomainReader, count_nodes_in_BL
+    ConvergenceReader, WallVariablesReader, FieldStatsExtractor, InputFileReader, CaseSeedReader, GridMetricsReader, FVSInnerDomainReader, count_nodes_in_BL,
+    TecplotGridReader, TecplotExcelExporter
 )
 from plot_convergence import generate_convergence_plots
 from plot_wvars import plot_wall_variables, compute_wall_statistics
@@ -122,6 +123,34 @@ def main():
     
     except Exception as e:
         print(f'  WARNING: could not read grid details: {e}')
+
+    # ══════════════════════════════════════════════════════════════════════════
+    # STEP 1.6.5: Read FVS grid data
+    # ══════════════════════════════════════════════════════════════════════════
+    
+    print('Reading FVS grid data...')
+    fvs_grids = {}
+    try:
+        fvs_path = config.resolve_file_path('fvs_path')
+        case_seed_path = config.resolve_file_path('case_seed_path')
+        
+        if fvs_path.exists() and case_seed_path.exists():
+            tecplot_reader = TecplotGridReader(fvs_path, case_seed_path, verbose=False)
+            fvs_grids = tecplot_reader.read_grids()
+            
+            if fvs_grids:
+                print(f'  FVS grids loaded: shape={fvs_grids["x_grid"].shape}')
+            else:
+                print('  WARNING: FVS grid reading returned empty result')
+        else:
+            missing = []
+            if not fvs_path.exists():
+                missing.append('fvs_path')
+            if not case_seed_path.exists():
+                missing.append('case_seed_path')
+            print(f'  WARNING: skipping FVS grids (missing {", ".join(missing)})')
+    except Exception as e:
+        print(f'  WARNING: could not read FVS grids: {e}')
 
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 1.7: Read SLURM job metadata
@@ -269,9 +298,19 @@ def main():
             n_x = results.grid_generation.flowwise_points
             n_y = results.grid_generation.inner_layers
             
+            # Get layer information from seed values (if available)
+            bl_layers = seed_values.get('BL_layers')
+            filler_layers = seed_values.get('filler_layers')
+            outer_layers = seed_values.get('outer_layers')
+            
             if fvs_path.exists() and n_x and n_y and BLTs is not None:
-                # Read and organize FVS data
-                fvs_reader = FVSInnerDomainReader(fvs_path)
+                # Read and organize FVS data with layer information if available
+                fvs_reader = FVSInnerDomainReader(
+                    fvs_path,
+                    bl_layers=bl_layers,
+                    filler_layers=filler_layers,
+                    outer_layers=outer_layers
+                )
                 fvs_data = fvs_reader.read_and_organize(n_x=n_x, n_y=n_y)
                 
                 # Count nodes in boundary layer
@@ -476,6 +515,25 @@ def main():
     except Exception as e:
         print(f"  WARNING: PDF generation failed: {e}")
         print(f"  Make sure wkhtmltopdf is installed from: https://wkhtmltopdf.org/download.html")
+    
+    # ══════════════════════════════════════════════════════════════════════════
+    # STEP 9: Export FVS grids to Excel
+    # ══════════════════════════════════════════════════════════════════════════
+    
+    print('Exporting FVS grids to Excel...')
+    try:
+        if fvs_grids:
+            case_seed_path = config.resolve_file_path('case_seed_path')
+            exporter = TecplotExcelExporter(processed_dir, verbose=False)
+            success = exporter.export_grids(fvs_grids, case_seed_path, cell_variables=None)
+            if success:
+                print(f'  Excel export successful: fvs_grids.xlsx')
+            else:
+                print('  WARNING: Excel export failed (see log above)')
+        else:
+            print('  Skipping Excel export (no FVS grids available)')
+    except Exception as e:
+        print(f'  WARNING: Excel export error: {e}')
     
     # ══════════════════════════════════════════════════════════════════════════
     # Summary

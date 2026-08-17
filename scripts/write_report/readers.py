@@ -7,6 +7,7 @@ Extract and parse CFD output data (convergence, wall variables, field stats).
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 import re
+import logging
 import numpy as np
 import yaml
 import json
@@ -398,7 +399,7 @@ class ConvergenceReader:
 # ══════════════════════════════════════════════════════════════════════════════
 
 class WallVariablesReader:
-    """Read wvars.dat (Tecplot ASCII BLOCK format)."""
+    """Read wvars.dat (Tecplot ASCII BLOCK format) using new_tecplot_reader."""
     
     def __init__(self, wvars_path: Path):
         """
@@ -408,14 +409,104 @@ class WallVariablesReader:
             wvars_path: Path to wvars.dat file
         """
         self.wvars_path = Path(wvars_path)
+        import logging
+        self.logger = logging.getLogger('WallVariablesReader')
     
-    def _parse_header(self, lines: List[str]) -> Tuple:
+    def read_wall_variables(self) -> Dict[str, np.ndarray]:
         """
-        Parse Tecplot ASCII header.
+        Read wvars.dat and return dict of cell-centered variables.
+        
+        Uses new_tecplot_reader for robust parsing.
         
         Returns:
-            (varnames, n_nodes, n_elems, nodal_idx, cell_idx, hdr_end)
+            {'pressure': array, 'temperature': array, ...}
         """
+        if not self.wvars_path.exists():
+            raise FileNotFoundError(f'{self.wvars_path} not found')
+        
+        try:
+            # Use new_tecplot_reader functions
+            from new_tecplot_reader import split_tecplot_file, parse_tecplot_header, parse_tecplot_data, setup_logger
+            
+            logger = setup_logger('WallVariablesReader', verbose=False)
+            
+            # Split file
+            result = split_tecplot_file(self.wvars_path, logger)
+            if result is None:
+                raise ValueError('Failed to split tecplot file')
+            
+            header_lines, data_lines, conn_lines = result
+            
+            # Parse header
+            header_meta = parse_tecplot_header(header_lines, logger)
+            if header_meta is None:
+                raise ValueError('Failed to parse header')
+            
+            # Parse data
+            data_dict = parse_tecplot_data(data_lines, header_meta, logger)
+            if data_dict is None:
+                raise ValueError('Failed to parse data')
+            
+            # Extract metadata
+            n_nodes = header_meta.get('N', 0)
+            n_elems = header_meta.get('E', 0)
+            varnames = header_meta.get('varnames', [])
+            cell_idx = header_meta.get('cellcentered_entries', 0)
+            
+            # Get x coordinates for sorting (from nodal data)
+            x_nodal = data_dict.get('x')
+            if x_nodal is not None and len(conn_lines) > 0:
+                # Parse connectivity from conn_lines
+                try:
+                    tokens = ' '.join(conn_lines).split()
+                    conn = np.array([int(t) for t in tokens]).reshape(n_elems, 4) - 1
+                    
+                    # Compute cell-center x coordinates
+                    if x_nodal.size >= n_nodes:
+                        x_nodal_subset = x_nodal[:n_nodes]
+                        x_cell = x_nodal_subset[conn].mean(axis=1)
+                        order = np.argsort(x_cell)
+                        
+                        # Sort all cell-centered variables by x
+                        result_sorted = {'x_cell': x_cell[order]}
+                        
+                        # Add all cell-centered variables
+                        for varname, var_data in data_dict.items():
+                            if varname != 'x' and var_data.size == n_elems:
+                                result_sorted[varname] = var_data[order]
+                        
+                        logger.info(f'Wall variables sorted by x: {len(result_sorted)} arrays')
+                        return result_sorted
+                except Exception as e:
+                    logger.warning(f'Connectivity parsing failed: {e}; returning unsorted data')
+            
+            # Fallback: return as-is (unsorted)
+            result_unsorted = {}
+            for varname, var_data in data_dict.items():
+                if var_data.size == n_elems:  # Cell-centered only
+                    result_unsorted[varname] = var_data
+            
+            if 'x' in data_dict and data_dict['x'].size >= n_elems:
+                result_unsorted['x_cell'] = data_dict['x'][:n_elems]
+            
+            return result_unsorted
+        
+        except Exception as e:
+            logger.error(f'new_tecplot_reader failed: {e}; attempting fallback manual parsing')
+            # Fallback to original implementation
+            return self._read_wall_variables_manual()
+    
+    def _read_wall_variables_manual(self) -> Dict[str, np.ndarray]:
+        """
+        Fallback: original manual parsing implementation.
+        
+        Returns:
+            {'pressure': array, 'temperature': array, ...}
+        """
+        with open(self.wvars_path) as f:
+            lines = f.readlines()
+        
+        # Parse header using old method
         varnames = []
         n_nodes = n_elems = 0
         nodal_set = set()
@@ -426,13 +517,11 @@ class WallVariablesReader:
             s = raw.strip()
             su = s.upper()
             
-            # Variable names
             if su.startswith('VARIABLES'):
                 rhs = s.split('=', 1)[1]
                 varnames = [v.strip().strip('"').strip("'")
                            for v in rhs.split(',') if v.strip()]
             
-            # Node and element counts
             if su.startswith('ZONE'):
                 m = re.search(r'\bN\s*=\s*(\d+)', s, re.IGNORECASE)
                 if m:
@@ -441,7 +530,6 @@ class WallVariablesReader:
                 if m:
                     n_elems = int(m.group(1))
             
-            # Variable locations (nodal vs cell-centered)
             if 'VARLOCATION' in su:
                 for m in re.finditer(r'\[(\d+)(?:-(\d+))?\]\s*=\s*(\w+)',
                                      s, re.IGNORECASE):
@@ -451,68 +539,33 @@ class WallVariablesReader:
                             else cell_set)
                     dest.update(range(lo, hi + 1))
             
-            # End of header
             if su.startswith('SOLUTIONTIME'):
                 hdr_end = i + 1
                 break
         
-        # Default to all nodal if not specified
         if not nodal_set and not cell_set:
             nodal_set = set(range(len(varnames)))
         
-        return (varnames, n_nodes, n_elems,
-                sorted(nodal_set), sorted(cell_set), hdr_end)
-    
-    def _read_block_data(self, lines: List[str], hdr_end: int,
-                        n_nodes: int, n_elems: int,
-                        nodal_idx: List[int], cell_idx: List[int]) -> Tuple:
-        """
-        Parse BLOCK-format data and element connectivity.
-        
-        Returns:
-            (data_arr, connectivity_array)
-        """
-        n_float = len(nodal_idx) * n_nodes + len(cell_idx) * n_elems
-        n_conn_int = n_elems * 4  # FEQUADRILATERAL
-        
-        # Flatten all tokens after header
-        tokens = ' '.join(lines[hdr_end:]).split()
-        
-        # Extract data and connectivity
-        data_arr = np.array([float(t) for t in tokens[:n_float]])
-        conn = (np.array([int(t) for t in tokens[n_float:n_float + n_conn_int]])
-               .reshape(n_elems, 4) - 1)  # Convert 1-based to 0-based
-        
-        return data_arr, conn
-    
-    def read_wall_variables(self) -> Dict[str, np.ndarray]:
-        """
-        Read wvars.dat and return dict of cell-centered variables.
-        
-        Returns:
-            {'pressure': array, 'temperature': array, ...}
-        """
-        if not self.wvars_path.exists():
-            raise FileNotFoundError(f'{self.wvars_path} not found')
-        
-        with open(self.wvars_path) as f:
-            lines = f.readlines()
-        
-        # Parse header
-        varnames, n_nodes, n_elems, nodal_idx, cell_idx, hdr_end = \
-            self._parse_header(lines)
+        nodal_idx = sorted(nodal_set)
+        cell_idx = sorted(cell_set)
         
         # Read data and connectivity
-        data_arr, conn = self._read_block_data(lines, hdr_end, n_nodes, n_elems,
-                                              nodal_idx, cell_idx)
+        n_float = len(nodal_idx) * n_nodes + len(cell_idx) * n_elems
+        n_conn_int = n_elems * 4
+        
+        tokens = ' '.join(lines[hdr_end:]).split()
+        
+        data_arr = np.array([float(t) for t in tokens[:n_float]])
+        conn = (np.array([int(t) for t in tokens[n_float:n_float + n_conn_int]])
+               .reshape(n_elems, 4) - 1)
         
         # Split into per-variable arrays
-        nodal_set = set(nodal_idx)
+        nodal_set_obj = set(nodal_idx)
         result = {}
         offset = 0
         
         for idx in sorted(nodal_idx + cell_idx):
-            count = n_nodes if idx in nodal_set else n_elems
+            count = n_nodes if idx in nodal_set_obj else n_elems
             result[varnames[idx]] = data_arr[offset:offset + count]
             offset += count
         
@@ -536,10 +589,9 @@ class WallVariablesReader:
 
 class FieldStatsExtractor:
     """
-    Extract summary statistics from Tecplot ASCII field data WITHOUT
-    loading entire dataset into memory.
+    Extract summary statistics from Tecplot ASCII field data.
     
-    This performs a streaming pass to compute min/max/mean for each variable.
+    Uses new_tecplot_reader for robust, efficient parsing.
     """
     
     def __init__(self, fvs_path: Path):
@@ -550,16 +602,83 @@ class FieldStatsExtractor:
             fvs_path: Path to fvs.dat file
         """
         self.fvs_path = Path(fvs_path)
+        import logging
+        self.logger = logging.getLogger('FieldStatsExtractor')
     
-    def _parse_header(self, lines: List[str]) -> Tuple:
+    def extract_field_statistics(self) -> Dict[str, StatisticsSummary]:
         """
-        Parse Tecplot ASCII header to get variable names and zone info.
+        Scan through fvs.dat and compute min/max/mean for each variable.
+        
+        Uses new_tecplot_reader for parsing.
         
         Returns:
-            (varnames, n_zones, hdr_end)
+            {'density': StatisticsSummary(...), 'temperature': StatisticsSummary(...), ...}
         """
+        if not self.fvs_path.exists():
+            raise FileNotFoundError(f'{self.fvs_path} not found')
+        
+        try:
+            # Use new_tecplot_reader functions
+            from new_tecplot_reader import split_tecplot_file, parse_tecplot_header, parse_tecplot_data, setup_logger
+            
+            logger = setup_logger('FieldStatsExtractor', verbose=False)
+            
+            # Split file
+            result = split_tecplot_file(self.fvs_path, logger)
+            if result is None:
+                raise ValueError('Failed to split tecplot file')
+            
+            header_lines, data_lines, _ = result
+            
+            # Parse header
+            header_meta = parse_tecplot_header(header_lines, logger)
+            if header_meta is None:
+                raise ValueError('Failed to parse header')
+            
+            # Parse data
+            data_dict = parse_tecplot_data(data_lines, header_meta, logger)
+            if data_dict is None:
+                raise ValueError('Failed to parse data')
+            
+            # Compute statistics for each variable
+            stats_dict = {}
+            for varname, data_array in data_dict.items():
+                if data_array.size > 0:
+                    # Filter out NaNs for statistics
+                    valid_data = data_array[~np.isnan(data_array)]
+                    if valid_data.size > 0:
+                        stats_dict[varname] = StatisticsSummary(
+                            min=float(np.min(valid_data)),
+                            max=float(np.max(valid_data)),
+                            mean=float(np.mean(valid_data)),
+                        )
+                    else:
+                        # All NaN
+                        stats_dict[varname] = StatisticsSummary(
+                            min=None,
+                            max=None,
+                            mean=None,
+                        )
+            
+            logger.info(f'Extracted statistics for {len(stats_dict)} variables')
+            return stats_dict
+        
+        except Exception as e:
+            self.logger.warning(f'new_tecplot_reader failed: {e}; attempting fallback parsing')
+            # Fallback to original implementation
+            return self._extract_field_statistics_manual()
+    
+    def _extract_field_statistics_manual(self) -> Dict[str, StatisticsSummary]:
+        """
+        Fallback: original streaming parsing implementation.
+        
+        Returns:
+            {'density': StatisticsSummary(...), ...}
+        """
+        with open(self.fvs_path) as f:
+            lines = f.readlines()
+        
         varnames = []
-        n_zones = 0
         hdr_end = 0
         
         for i, raw in enumerate(lines):
@@ -571,29 +690,9 @@ class FieldStatsExtractor:
                 varnames = [v.strip().strip('"').strip("'")
                            for v in rhs.split(',') if v.strip()]
             
-            if su.startswith('ZONE'):
-                n_zones += 1
-            
             if su.startswith('SOLUTIONTIME'):
                 hdr_end = i + 1
                 break
-        
-        return varnames, n_zones, hdr_end
-    
-    def extract_field_statistics(self) -> Dict[str, StatisticsSummary]:
-        """
-        Scan through fvs.dat once, computing min/max/mean for each variable.
-        
-        Returns:
-            {'density': StatisticsSummary(...), 'temperature': StatisticsSummary(...), ...}
-        """
-        if not self.fvs_path.exists():
-            raise FileNotFoundError(f'{self.fvs_path} not found')
-        
-        with open(self.fvs_path) as f:
-            lines = f.readlines()
-        
-        varnames, _, hdr_end = self._parse_header(lines)
         
         if not varnames:
             raise ValueError('No variables found in header')
@@ -611,7 +710,6 @@ class FieldStatsExtractor:
         
         # Stream through data section
         tokens = ' '.join(lines[hdr_end:]).split()
-        token_idx = 0
         
         try:
             for val_idx, value_str in enumerate(tokens):
@@ -657,18 +755,24 @@ class FVSInnerDomainReader:
     """
     Read FVS (Tecplot ASCII BLOCK format) and organize inner domain z=0 data.
     
-    Extracts x and y coordinates, organizes into rectangular grids,
+    Extracts x and y coordinates, organizes into rectangular grids using make_col_to_grid_map,
     and calculates perpendicular distance from each node to the wall.
     """
     
-    def __init__(self, fvs_path: Path):
+    def __init__(self, fvs_path: Path, bl_layers: int = None, filler_layers: int = None, outer_layers: int = None):
         """
         Initialize reader.
         
         Args:
             fvs_path: Path to fvs.dat file
+            bl_layers: Number of boundary layer points (optional, can be inferred from grid)
+            filler_layers: Number of filler layer points (optional)
+            outer_layers: Number of outer layer points (optional)
         """
         self.fvs_path = Path(fvs_path)
+        self.bl_layers = bl_layers
+        self.filler_layers = filler_layers
+        self.outer_layers = outer_layers
     
     def _parse_fvs_header(self) -> int:
         """
@@ -735,60 +839,177 @@ class FVSInnerDomainReader:
     
     def _extract_coordinates(self, n_nodes: int) -> Tuple[np.ndarray, np.ndarray]:
         """
-        Extract x and y coordinate arrays from FVS data section.
+        Extract x and y coordinate arrays from FVS data section using new_tecplot_reader.
         
-        Tecplot BLOCK format stores all x values, then all y values, then all z values.
-        x-data: indices [0 : n_nodes]
-        y-data: indices [n_nodes : 2*n_nodes]
+        For 3D grids, uses N//2 split to extract only z=0 layer (first half).
         
         Args:
-            n_nodes: Total number of nodes (from header)
+            n_nodes: Total number of nodes (from header, may include 3D extents)
             
         Returns:
-            Tuple of (x_flat, y_flat) arrays, each of shape (n_nodes,)
+            Tuple of (x_flat, y_flat) arrays, each of shape (n_nodes//2,) for 3D grids
         """
         if not self.fvs_path.exists():
             raise FileNotFoundError(f'{self.fvs_path} not found')
         
         print(f'\n  Reading FVS file: {self.fvs_path}...')
         
-        with open(self.fvs_path, 'r') as f:
-            lines = f.readlines()
+        try:
+            # Use new_tecplot_reader functions for robust parsing
+            from new_tecplot_reader import split_tecplot_file, parse_tecplot_header, parse_tecplot_data, setup_logger
+            
+            logger = setup_logger('FVSInnerDomainReader', verbose=False)
+            
+            # Split file into header and data sections
+            result = split_tecplot_file(self.fvs_path, logger)
+            if result is None:
+                raise ValueError('Failed to split tecplot file')
+            
+            header_lines, data_lines, _ = result
+            
+            # Parse header
+            header_meta = parse_tecplot_header(header_lines, logger)
+            if header_meta is None:
+                raise ValueError('Failed to parse tecplot header')
+            
+            # Parse data
+            data_dict = parse_tecplot_data(data_lines, header_meta, logger)
+            if data_dict is None:
+                raise ValueError('Failed to parse tecplot data')
+            
+            # Extract x and y
+            if 'x' not in data_dict or 'y' not in data_dict:
+                raise ValueError('x or y variables not found in parsed data')
+            
+            x_full = data_dict['x']
+            y_full = data_dict['y']
+            
+            # For 3D grids, use only z=0 layer (first N//2 entries)
+            if x_full.size % 2 == 0:
+                # Use first half (z=0 layer)
+                half = x_full.size // 2
+                x_flat = x_full[:half]
+                y_flat = y_full[:half]
+                print(f'  3D grid detected: extracting z=0 layer (first {half} of {x_full.size} nodes)')
+            else:
+                # Odd size, use all
+                x_flat = x_full
+                y_flat = y_full
+                print(f'  Using all {x_full.size} nodes')
+            
+            print(f'  Extracted {len(x_flat)} x values')
+            print(f'  Extracted {len(y_flat)} y values')
+            print(f'  X range: [{x_flat.min():.6f}, {x_flat.max():.6f}]')
+            print(f'  Y range: [{y_flat.min():.6e}, {y_flat.max():.6e}]')
+            
+            return x_flat, y_flat
         
-        # Find data section (after SOLUTIONTIME line)
-        data_start = 0
-        for i, line in enumerate(lines):
-            if 'SOLUTIONTIME' in line.upper():
-                data_start = i + 1
-                break
-        
-        # Flatten all tokens after header
-        tokens = ' '.join(lines[data_start:]).split()
-        data_array = np.array([float(t) for t in tokens])
-        
-        # Extract x and y
-        x_flat = data_array[0:n_nodes]
-        y_flat = data_array[n_nodes:2*n_nodes]
-        
-        print(f'  Extracted {len(x_flat)} x values')
-        print(f'  Extracted {len(y_flat)} y values')
-        print(f'  X range: [{x_flat.min():.6f}, {x_flat.max():.6f}]')
-        print(f'  Y range: [{y_flat.min():.6e}, {y_flat.max():.6e}]')
-        
-        return x_flat, y_flat
+        except Exception as e:
+            print(f'  WARNING: new_tecplot_reader parsing failed ({e}), falling back to manual parsing')
+            # Fallback to old manual parsing
+            with open(self.fvs_path, 'r') as f:
+                lines = f.readlines()
+            
+            # Find data section (after SOLUTIONTIME line)
+            data_start = 0
+            for i, line in enumerate(lines):
+                if 'SOLUTIONTIME' in line.upper():
+                    data_start = i + 1
+                    break
+            
+            # Flatten all tokens after header
+            tokens = ' '.join(lines[data_start:]).split()
+            data_array = np.array([float(t) for t in tokens])
+            
+            # For 3D grids, use only z=0 layer (first N//2 entries)
+            if data_array.size % 2 == 0 and data_array.size >= 2 * n_nodes:
+                # Likely a 3D grid; use first N//2 entries per coordinate
+                half = n_nodes // 2
+                x_flat = data_array[0:half]
+                y_flat = data_array[n_nodes:n_nodes + half]
+                print(f'  (Fallback) 3D grid: extracting z=0 layer (first {half} of {n_nodes} nodes)')
+            else:
+                # Use standard BLOCK format: all x, then all y
+                x_flat = data_array[0:n_nodes]
+                y_flat = data_array[n_nodes:2*n_nodes]
+            
+            print(f'  Extracted {len(x_flat)} x values')
+            print(f'  Extracted {len(y_flat)} y values')
+            print(f'  X range: [{x_flat.min():.6f}, {x_flat.max():.6f}]')
+            print(f'  Y range: [{y_flat.min():.6e}, {y_flat.max():.6e}]')
+            
+            return x_flat, y_flat
     
     def _organize_inner_domain_z0(self, x_flat: np.ndarray, y_flat: np.ndarray,
                                   n_x: int, n_y: int, dims: Dict) -> Tuple[np.ndarray, np.ndarray]:
         """
-        Organize flat inner domain data into rectangular grid arrays.
+        Organize flat inner domain data into rectangular grid arrays using make_col_to_grid_map.
         
-        Perimeter ordering (clockwise):
-          [0:n_x] = wall (y=0, x from 199→0)
-          [n_x : n_x+(n_y-2)] = left (x=0, y from 1→n_y-2)
-          [n_x+(n_y-2) : 2*n_x+(n_y-2)] = shock (y=n_y-1, x from 0→n_x-1)
-          [2*n_x+(n_y-2) : 2*n_x+2*(n_y-2)] = right (x=n_x-1, y from n_y-2→1)
+        Uses the centralized grid mapping from new_tecplot_reader to ensure
+        consistent grid indexing. If layer information is available, uses make_col_to_grid_map()
+        for proper 3-layer structure mapping. Otherwise, uses fallback manual organization.
         
-        Interior: Organized in layers from y=1 to y=n_y-2
+        Args:
+            x_flat: Flattened x coordinates (should be N nodes)
+            y_flat: Flattened y coordinates (should be N nodes)
+            n_x: Flowwise points
+            n_y: Spanwise points
+            dims: Dict from _calculate_grid_dimensions()
+            
+        Returns:
+            Tuple of (x_grid, y_grid) arrays, each of shape (n_x, n_y)
+        """
+        from new_tecplot_reader import make_col_to_grid_map, setup_logger
+        
+        N = len(x_flat)
+        logger = setup_logger('FVSGridOrganizer', verbose=False)
+        
+        # Initialize grids
+        x_grid = np.zeros((n_x, n_y))
+        y_grid = np.zeros((n_x, n_y))
+        
+        print(f'\n  Filling grid using make_col_to_grid_map...')
+        
+        # If layer information is available, use make_col_to_grid_map for structured mapping
+        if self.bl_layers is not None and self.filler_layers is not None and self.outer_layers is not None:
+            # Use make_col_to_grid_map with proper layer structure
+            map_to_grid, jmax = make_col_to_grid_map(
+                N=N,
+                E=0,  # Not used for nodal mapping
+                flowwise_points=n_x,
+                bl_layers=self.bl_layers,
+                filler_layers=self.filler_layers,
+                outer_layers=self.outer_layers,
+                logger=logger
+            )
+            
+            if map_to_grid is None:
+                logger.warning('make_col_to_grid_map failed, falling back to manual organization')
+                # Fall back to manual organization
+                return self._organize_inner_domain_manual(x_flat, y_flat, n_x, n_y, dims)
+            
+            # Apply the mapping: for each flat index, place value at its (i, j) location
+            for flat_idx in range(N):
+                i, j = map_to_grid[flat_idx]
+                if 0 <= i < n_x and 0 <= j < n_y:
+                    x_grid[i, j] = x_flat[flat_idx]
+                    y_grid[i, j] = y_flat[flat_idx]
+        else:
+            # Layer information not available, use fallback manual organization
+            return self._organize_inner_domain_manual(x_flat, y_flat, n_x, n_y, dims)
+        
+        print(f'  Grid filled successfully')
+        print(f'  X grid range: [{x_grid.min():.6f}, {x_grid.max():.6f}]')
+        print(f'  Y grid range: [{y_grid.min():.6e}, {y_grid.max():.6e}]')
+        
+        return x_grid, y_grid
+    
+    def _organize_inner_domain_manual(self, x_flat: np.ndarray, y_flat: np.ndarray,
+                                      n_x: int, n_y: int, dims: Dict) -> Tuple[np.ndarray, np.ndarray]:
+        """
+        Manual fallback for organizing grid when layer information is unavailable.
+        
+        Uses numpy slicing to map perimeter and interior data.
         
         Args:
             x_flat: Flattened x coordinates
@@ -800,6 +1021,8 @@ class FVSInnerDomainReader:
         Returns:
             Tuple of (x_grid, y_grid) arrays, each of shape (n_x, n_y)
         """
+        print(f'  Using fallback manual organization...')
+        
         n_perimeter = dims['n_perimeter']
         n_interior_per_layer = dims['n_interior_per_layer']
         
@@ -813,8 +1036,6 @@ class FVSInnerDomainReader:
         # Initialize grid
         x_grid = np.zeros((n_x, n_y))
         y_grid = np.zeros((n_x, n_y))
-        
-        print(f'\n  Filling grid from perimeter...')
         
         # Perimeter section boundaries
         wall_end = n_x
@@ -839,14 +1060,13 @@ class FVSInnerDomainReader:
         y_grid[n_x-1, n_y-2:0:-1] = y_perimeter[shock_end:right_end]
         
         # Interior layers (fill in reverse x order)
-        print(f'  Filling {dims["n_interior_layers"]} interior layers...')
         for j in range(1, n_y - 1):  # j = 1 to n_y-2
             layer_idx = (j - 1) * n_interior_per_layer
             # Reverse to match grid x ordering
             x_grid[1:n_x-1, j] = x_interior_flat[layer_idx:layer_idx + n_interior_per_layer][::-1]
             y_grid[1:n_x-1, j] = y_interior_flat[layer_idx:layer_idx + n_interior_per_layer][::-1]
         
-        print(f'  Grid filled successfully')
+        print(f'  Grid filled successfully (manual fallback)')
         print(f'  X grid range: [{x_grid.min():.6f}, {x_grid.max():.6f}]')
         print(f'  Y grid range: [{y_grid.min():.6e}, {y_grid.max():.6e}]')
         
@@ -970,7 +1190,8 @@ def count_nodes_in_BL(distance_from_wall: np.ndarray, BLTs: np.ndarray,
     if distance_from_wall.ndim != 2:
         raise ValueError(f"distance_from_wall must be 2D, got shape {distance_from_wall.shape}")
     n_y = distance_from_wall.shape[1]
-
+    print("\n\n SHAPE \n\n")
+    print(distance_from_wall.shape)
     print("DEBUG: count_nodes_in_BL")
     print(f"  distance_from_wall.shape = {distance_from_wall.shape}")
     print(f"  BLTs.shape = {BLTs.shape}, requested n_x = {n_x}, n_y = {n_y}")
@@ -998,18 +1219,10 @@ def count_nodes_in_BL(distance_from_wall: np.ndarray, BLTs: np.ndarray,
         # Vectorized count (robust)
         vect_count = int(np.sum(row < blt))
 
-        # Monotonic-break count (original algorithm)
-        count_break = 0
-        for j in range(n_y):
-            if row[j] < blt:
-                count_break += 1
-            else:
-                break
-
         nodes_per_wall_x[i] = vect_count
 
         # Diagnostics for a few indices and mismatches
-        if i in samp_idx or vect_count != count_break or vect_count <= 1:
+        if i in samp_idx or vect_count <= 1:
             # show first few distances
             preview = ", ".join(f"{val:.3e}" for val in row[:8])
             # check monotonicity
@@ -1060,3 +1273,306 @@ class InputFileReader:
         except Exception as e:
             print(f'  WARNING: could not read input file: {e}')
             return None
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TECPLOT GRID READER (Full file parsing with robustness)
+# ══════════════════════════════════════════════════════════════════════════════
+
+class TecplotGridReader:
+    """
+    Read full Tecplot ASCII file and extract coordinate grids.
+    
+    Internally calls refactored functions from new_tecplot_reader module.
+    Follows pattern of CaseSeedReader: returns empty/None on error, no exceptions raised.
+    
+    Assumptions:
+      - 3-layer grid structure (BL, filler, outer)
+      - First N//2 nodal entries correspond to z=0 layer
+      - Requires case_seed.yaml to read grid sizing parameters
+    """
+    
+    def __init__(self, fvs_path: Path, case_seed_path: Path, verbose: bool = False):
+        """
+        Initialize reader.
+        
+        Args:
+            fvs_path: Path to fvs.dat Tecplot file
+            case_seed_path: Path to case_seed.yaml for grid sizing
+            verbose: Enable debug logging
+        """
+        self.fvs_path = Path(fvs_path)
+        self.case_seed_path = Path(case_seed_path)
+        self.verbose = verbose
+        # Lazy import to avoid circular dependencies
+        import logging
+        self.logger = logging.getLogger('TecplotGridReader')
+        if verbose:
+            self.logger.setLevel(logging.DEBUG)
+        else:
+            self.logger.setLevel(logging.WARNING)
+    
+    def read_grids(self) -> Dict[str, Any]:
+        """
+        Read FVS file and extract x, y, z coordinate grids.
+        
+        Returns:
+            Dict with keys:
+                'x_grid': (flowwise_points, jmax) array of x coordinates
+                'y_grid': (flowwise_points, jmax) array of y coordinates
+                'z_grid': (flowwise_points, jmax) array of z coordinates
+                'flowwise_points': flowwise dimension
+                'jmax': spanwise dimension
+                'varnames': list of all variable names from header
+                'nodal_entries': count of nodal variables
+                'cellcentered_entries': count of cell-centered variables
+            
+            Returns empty dict {} on failure (no exceptions raised)
+        """
+        try:
+            # Import refactored functions
+            from new_tecplot_reader import (
+                split_tecplot_file, parse_tecplot_header, parse_tecplot_data,
+                map_nodal_vars_to_grid, setup_logger
+            )
+            
+            logger = setup_logger('TecplotGridReader', self.verbose)
+            
+            # Validate input files
+            if not self.fvs_path.exists():
+                logger.error(f'FVS file not found: {self.fvs_path}')
+                return {}
+            if not self.case_seed_path.exists():
+                logger.error(f'Case seed file not found: {self.case_seed_path}')
+                return {}
+            
+            # Read grid sizing from case_seed.yaml
+            seed_reader = CaseSeedReader(self.case_seed_path)
+            grid_sizing = seed_reader.read_grid_sizing()
+            
+            flowwise_points = grid_sizing.get('flowwise_points')
+            bl_layers = grid_sizing.get('BL_layers')
+            filler_layers = grid_sizing.get('filler_layers')
+            outer_layers = grid_sizing.get('outer_layers')
+            
+            if not all([flowwise_points, bl_layers, filler_layers, outer_layers]):
+                logger.error('Could not read all required grid sizing parameters from case_seed')
+                return {}
+            
+            # Split tecplot file
+            result = split_tecplot_file(self.fvs_path, logger)
+            if result is None:
+                logger.error('Failed to split tecplot file')
+                return {}
+            
+            header_lines, data_lines, conn_lines = result
+            
+            # Parse header
+            header_meta = parse_tecplot_header(header_lines, logger)
+            if header_meta is None:
+                logger.error('Failed to parse header')
+                return {}
+            
+            # Parse data
+            data_dict = parse_tecplot_data(data_lines, header_meta, logger)
+            if data_dict is None:
+                logger.error('Failed to parse data')
+                return {}
+            
+            # Map to grids
+            grids = map_nodal_vars_to_grid(
+                data_dict, header_meta,
+                int(flowwise_points), int(bl_layers),
+                int(filler_layers), int(outer_layers),
+                logger=logger
+            )
+            
+            if grids[0] is None:
+                logger.error('Failed to map nodal variables to grid')
+                return {}
+            
+            x_grid, y_grid, z_grid = grids
+            
+            # Compute jmax from grids
+            jmax = x_grid.shape[1] if x_grid.size > 0 else 0
+            
+            logger.info(f'Successfully read grids: {x_grid.shape}')
+            
+            return {
+                'x_grid': x_grid,
+                'y_grid': y_grid,
+                'z_grid': z_grid,
+                'flowwise_points': int(flowwise_points),
+                'jmax': jmax,
+                'varnames': header_meta.get('varnames', []),
+                'nodal_entries': header_meta.get('nodal_entries', 0),
+                'cellcentered_entries': header_meta.get('cellcentered_entries', 0),
+            }
+        
+        except Exception as e:
+            logger = logging.getLogger('TecplotGridReader')
+            logger.error(f'Unexpected error reading grids: {e}')
+            return {}
+    
+    def read_field_statistics(self) -> Dict[str, StatisticsSummary]:
+        """
+        Extract min/max/mean statistics for all field variables.
+        
+        Returns:
+            Dict mapping variable name → StatisticsSummary
+            Returns empty dict {} on failure
+        """
+        try:
+            from new_tecplot_reader import split_tecplot_file, parse_tecplot_header, parse_tecplot_data, setup_logger
+            
+            logger = setup_logger('TecplotGridReader', self.verbose)
+            
+            if not self.fvs_path.exists():
+                logger.error(f'FVS file not found: {self.fvs_path}')
+                return {}
+            
+            # Split and parse
+            result = split_tecplot_file(self.fvs_path, logger)
+            if result is None:
+                return {}
+            
+            header_lines, data_lines, _ = result
+            header_meta = parse_tecplot_header(header_lines, logger)
+            if header_meta is None:
+                return {}
+            
+            data_dict = parse_tecplot_data(data_lines, header_meta, logger)
+            if data_dict is None:
+                return {}
+            
+            # Compute statistics
+            stats_dict = {}
+            for varname, data_array in data_dict.items():
+                if data_array.size > 0:
+                    stats_dict[varname] = StatisticsSummary(
+                        min=float(np.nanmin(data_array)),
+                        max=float(np.nanmax(data_array)),
+                        mean=float(np.nanmean(data_array)),
+                    )
+            
+            return stats_dict
+        
+        except Exception as e:
+            logger = logging.getLogger('TecplotGridReader')
+            logger.error(f'Error reading field statistics: {e}')
+            return {}
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# TECPLOT EXCEL EXPORTER
+# ══════════════════════════════════════════════════════════════════════════════
+
+class TecplotExcelExporter:
+    """
+    Export coordinate grids and field data to Excel workbook.
+    
+    Creates sheets for nodal and cell-centered x/y/z coordinates,
+    plus per-variable cell-centered data sheets.
+    
+    Follows pattern: logs errors, returns bool on failure, no exceptions raised.
+    """
+    
+    def __init__(self, output_dir: Path, verbose: bool = False):
+        """
+        Initialize exporter.
+        
+        Args:
+            output_dir: Directory to write Excel files
+            verbose: Enable debug logging
+        """
+        self.output_dir = Path(output_dir)
+        self.verbose = verbose
+        import logging
+        self.logger = logging.getLogger('TecplotExcelExporter')
+        if verbose:
+            self.logger.setLevel(logging.DEBUG)
+        else:
+            self.logger.setLevel(logging.WARNING)
+    
+    def export_grids(
+        self,
+        grids_dict: Dict[str, np.ndarray],
+        case_seed_path: Path,
+        cell_variables: Optional[Dict[str, np.ndarray]] = None
+    ) -> bool:
+        """
+        Export nodal grids and cell-centered data to Excel.
+        
+        Args:
+            grids_dict: Dict with 'x_grid', 'y_grid', 'z_grid' (all required)
+                       Also expects 'flowwise_points', 'jmax'
+            case_seed_path: Path to case_seed.yaml (for grid sizing in cell mapping)
+            cell_variables: Optional dict of cell-centered field variables {name: array}
+            
+        Returns:
+            True on success, False on failure
+        """
+        try:
+            import pandas as pd
+            
+            # Validate inputs
+            required = {'x_grid', 'y_grid', 'z_grid', 'flowwise_points', 'jmax'}
+            if not all(k in grids_dict for k in required):
+                self.logger.error(f'Missing required keys in grids_dict: {required}')
+                return False
+            
+            x_grid = grids_dict['x_grid']
+            y_grid = grids_dict['y_grid']
+            z_grid = grids_dict['z_grid']
+            flowwise_points = int(grids_dict['flowwise_points'])
+            jmax = int(grids_dict['jmax'])
+            
+            if x_grid.shape != (flowwise_points, jmax):
+                self.logger.error(f'Grid shape mismatch: expected ({flowwise_points}, {jmax}), got {x_grid.shape}')
+                return False
+            
+            # Create output file
+            self.output_dir.mkdir(parents=True, exist_ok=True)
+            output_file = self.output_dir / 'fvs_grids.xlsx'
+            
+            self.logger.info(f'Writing Excel to: {output_file}')
+            
+            # Compute cell-centered grids
+            from new_tecplot_reader import compute_cell_centers
+            x_cc, y_cc, z_cc = compute_cell_centers(x_grid, y_grid, z_grid, self.logger)
+            
+            if x_cc is None:
+                self.logger.warning('Cell-centered computation failed; will skip cell-centered sheets')
+                x_cc = np.full((max(0, flowwise_points - 1), max(0, jmax - 1)), np.nan)
+                y_cc = np.full_like(x_cc, np.nan)
+                z_cc = np.full_like(x_cc, np.nan)
+            
+            # Write Excel
+            with pd.ExcelWriter(output_file, engine='openpyxl') as writer:
+                # Nodal coordinates
+                pd.DataFrame(x_grid).to_excel(writer, sheet_name='x_nodal', index=False, header=False)
+                pd.DataFrame(y_grid).to_excel(writer, sheet_name='y_nodal', index=False, header=False)
+                pd.DataFrame(z_grid).to_excel(writer, sheet_name='z_nodal', index=False, header=False)
+                
+                # Cell-centered coordinates
+                pd.DataFrame(x_cc).to_excel(writer, sheet_name='x_cc', index=False, header=False)
+                pd.DataFrame(y_cc).to_excel(writer, sheet_name='y_cc', index=False, header=False)
+                pd.DataFrame(z_cc).to_excel(writer, sheet_name='z_cc', index=False, header=False)
+                
+                # Cell-centered variables (if provided)
+                if cell_variables:
+                    for var_name, var_data in cell_variables.items():
+                        try:
+                            pd.DataFrame(var_data).to_excel(
+                                writer, sheet_name=f'{var_name}_cc',
+                                index=False, header=False
+                            )
+                        except Exception as e:
+                            self.logger.warning(f'Could not write cell variable {var_name}: {e}')
+            
+            self.logger.info('Excel export successful')
+            return True
+        
+        except Exception as e:
+            self.logger.error(f'Excel export failed: {e}')
+            return False
+
