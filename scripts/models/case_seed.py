@@ -67,6 +67,7 @@ class GridSizingParameters:
     
     first_cell_height_method: str = "atay_yapici"
     user_first_cell_height_m: float = 0.001
+    bl_resize: float = 1.0
 
 
 @dataclass
@@ -274,6 +275,7 @@ class CaseSeed:
                 'outer_dim': self.grid_sizing.outer_dim,
                 'first_cell_height_method': self.grid_sizing.first_cell_height_method,
                 'user_first_cell_height_m': self.grid_sizing.user_first_cell_height_m,
+                'bl_resize': self.grid_sizing.bl_resize,
             },
             'physics': {
                 'ivisc': self.physics.ivisc,

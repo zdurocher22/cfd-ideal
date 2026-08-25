@@ -1,16 +1,14 @@
 # scripts/gridgen/shock/curve_2d.py
 
 """
-Extract and smooth 2D shock curve from 3D Tecplot isosurface.
+Extract and smooth 2D shock curve using truncated algebraic series.
 
 Workflow:
     1. Load raw shock isosurface data (z=0 plane)
-    2. Decimate to reduce noise
-    3. Apply weighted moving average smoothing with extrapolation
-    4. Create smooth spline interpolant
-    5. Extend curve to domain boundaries (y=0 at start, x=x_end at end)
-    6. Sample N points from smooth curve
-    7. Save to CSV for Pointwise grid generation
+    2. Extract shock nose position x₀
+    3. Fit shock equation: y = a₁√(x-x₀) + a₂∛(x-x₀)
+    4. Evaluate at uniform/clustered points
+    5. Save to CSV for Pointwise grid generation
 """
 
 import numpy as np
@@ -20,17 +18,19 @@ from typing import Tuple, Optional
 from dataclasses import dataclass
 import tecplot as tp
 from tecplot.constant import ReadDataOption
-from scipy.interpolate import UnivariateSpline
 
 
 @dataclass
 class SmoothedShockCurve:
-    """Result of shock curve smoothing"""
+    """Result of shock curve fitting"""
     x_raw: np.ndarray      # Original x coordinates
     y_raw: np.ndarray      # Original y coordinates
-    x_smooth: np.ndarray   # Smoothed x coordinates (evaluation points)
-    y_smooth: np.ndarray   # Smoothed y coordinates (evaluation points)
-    spline: UnivariateSpline  # Spline interpolant
+    x_smooth: np.ndarray   # Fitted x coordinates (evaluation points)
+    y_smooth: np.ndarray   # Fitted y coordinates (evaluation points)
+    x0: float              # Shock nose x-position
+    a1: float              # Coefficient for √(x-x₀)
+    a2: float              # Coefficient for ∛(x-x₀)
+    rms_error: float       # RMS fitting error
     
     def to_dataframe(self) -> pd.DataFrame:
         """Export as DataFrame"""
@@ -46,15 +46,10 @@ class SmoothedShockCurve:
 
 class ShockCurve2DExtractor:
     """
-    Extract 2D shock curve (at z=0) from 3D Tecplot isosurface with smoothing.
+    Extract 2D shock curve (at z=0) from 3D Tecplot isosurface using
+    truncated algebraic series fitting.
     
-    This handles:
-      - Filtering of raw noisy isosurface data
-      - Decimation to reduce point count
-      - Weighted moving average smoothing with boundary extrapolation
-      - Creation of smooth interpolant
-      - Extension to domain boundaries
-      - Sampling of discrete points
+    Shock equation: y(x) = a₁√(x-x₀) + a₂∛(x-x₀)
     
     Usage:
     ------
@@ -64,14 +59,11 @@ class ShockCurve2DExtractor:
         z_tolerance=1e-10,
     )
     
-    # Get raw data
+    # Extract raw data
     x_raw, y_raw = extractor.extract_raw()
     
-    # Create smooth curve
-    smooth_result = extractor.create_smooth_curve(
-        decimate_factor=5,
-        num_points=200
-    )
+    # Fit shock series
+    smooth_result = extractor.create_smooth_curve(num_points=200)
     
     # Save
     smooth_result.save_csv("grid/shock_curve_2d.csv")
@@ -81,8 +73,6 @@ class ShockCurve2DExtractor:
                 isosurface_file: Path,
                 x_end: float,
                 z_tolerance: float = 1e-10,
-                smoothing_method: str = "spline",
-                smoothing_level: float = 0.1,
                 x_clustering_power: float = 1.0,
                 verbose: bool = True):
         """
@@ -96,21 +86,15 @@ class ShockCurve2DExtractor:
             x-coordinate to extend curve to (e.g., RAMC total length) [m]
         z_tolerance : float
             Tolerance for z=0 plane filtering
-        smoothing_method : str
-            "spline" | "gaussian" | "savgol" | "moving_average"
-        smoothing_level : float
-            Smoothing parameter (meaning depends on method)
         x_clustering_power : float
             Power for non-uniform x sampling (clusters points near nose)
-            1.0 = uniform, 2.0 = quadratic (default), 3.0 = cubic (more clustering)
+            1.0 = uniform, 2.0 = quadratic (more clustering near nose)
         verbose : bool
             Print diagnostics
         """
         self.iso_file = Path(isosurface_file)
         self.x_end = x_end
         self.z_tol = z_tolerance
-        self.smooth_method = smoothing_method
-        self.smooth_level = smoothing_level
         self.x_power = x_clustering_power
         self.verbose = verbose
         
@@ -174,333 +158,145 @@ class ShockCurve2DExtractor:
         
         return self.x_raw, self.y_raw
     
-    def _decimate_data(self, factor: int = 1) -> Tuple[np.ndarray, np.ndarray]:
+    def _fit_shock_series(self, x: np.ndarray, y: np.ndarray) -> Tuple[float, float, float, float]:
         """
-        Decimate raw data to reduce noise.
-        
-        Takes every `factor`-th point, keeping first and last.
+        Fit shock equation: y = a₁√(x-x₀) + a₂∛(x-x₀)
         
         Parameters
         ----------
-        factor : int
-            Decimation factor (keep 1 in every N points)
+        x, y : np.ndarray
+            Raw shock curve data (sorted by x)
         
         Returns
-        --------
-        x_dec, y_dec : np.ndarray
-            Decimated coordinates
+        -------
+        x0 : float
+            Shock nose position (= min(x))
+        a1 : float
+            Coefficient for √(x-x₀)
+        a2 : float
+            Coefficient for ∛(x-x₀)
+        rms_error : float
+            RMS fitting error
         """
-        if self.x_raw is None:
-            raise RuntimeError("Call extract_raw() first")
+        # Set x₀ to minimum x
+        x0 = np.min(x)
+        dx = x - x0
         
-        if factor <= 1:
-            return self.x_raw.copy(), self.y_raw.copy()
+        if self.verbose:
+            print(f"\n--- Fitting Shock Series ---")
+            print(f"  Shock nose position x₀: {x0:.6f}")
         
-        # Always keep first and last
-        indices = np.concatenate([
-            np.arange(0, len(self.x_raw), factor),
-            [len(self.x_raw) - 1]
+        # Build design matrix: [√(x-x₀), ∛(x-x₀)]
+        A = np.column_stack([
+            np.sqrt(dx),           # a₁ coefficient
+            np.cbrt(dx)            # a₂ coefficient
         ])
-        indices = np.unique(indices)
         
-        return self.x_raw[indices], self.y_raw[indices]
+        # Solve least-squares: min ||A*coeff - y||²
+        coeff, residuals, rank, s = np.linalg.lstsq(A, y, rcond=None)
+        a1, a2 = coeff
+        
+        # Calculate RMS error
+        y_fit = a1 * np.sqrt(dx) + a2 * np.cbrt(dx)
+        rms_error = np.sqrt(np.mean((y - y_fit)**2))
+        
+        if self.verbose:
+            print(f"  Fitted coefficients:")
+            print(f"    a₁ (√ term): {a1:.6e}")
+            print(f"    a₂ (∛ term): {a2:.6e}")
+            print(f"  RMS fitting error: {rms_error:.6e}")
+        
+        return x0, a1, a2, rms_error
     
-    def _apply_weighted_moving_average(self, 
-                                    x: np.ndarray, 
-                                    y: np.ndarray,
-                                    window_size_m: float) -> Tuple[np.ndarray, np.ndarray]:
+    def _evaluate_shock(self, x: np.ndarray, x0: float, a1: float, a2: float) -> np.ndarray:
         """
-        Apply weighted moving average smoothing to shock curve.
-        
-        Mirrors points at boundaries (reflected about endpoints) to create
-        extrapolated data, applies linear weighted moving average with 
-        index-based distance metric, then trims back to original extent.
+        Evaluate shock equation at given x points.
         
         Parameters
         ----------
-        x, y : np.ndarray
-            Shock curve coordinates (sorted by x)
-        window_size_m : float
-            Window size in meters for averaging
+        x : np.ndarray
+            Evaluation points
+        x0 : float
+            Shock nose position
+        a1 : float
+            Coefficient for √(x-x₀)
+        a2 : float
+            Coefficient for ∛(x-x₀)
         
         Returns
         -------
-        x_smooth, y_smooth : np.ndarray
-            Smoothed coordinates, same length as input
+        y : np.ndarray
+            Shock ordinates at x
         """
-        n_pts = len(x)
-        
-        # ─────────────────────────────────────────────────────────────────────
-        # Step 1: Calculate window size in points
-        # ─────────────────────────────────────────────────────────────────────
-        
-        avg_spacing = (x[-1] - x[0]) / (n_pts - 1)
-        n_window = max(1, int(np.ceil(window_size_m / avg_spacing)))
-        
-        if self.verbose:
-            print(f"  Weighted moving average:")
-            print(f"    Window size (m): {window_size_m:.6f}")
-            print(f"    Avg spacing (m): {avg_spacing:.6f}")
-            print(f"    Window (points): {n_window}")
-        
-        # ─────────────────────────────────────────────────────────────────────
-        # Step 2: Mirror points at start (reflected about first point)
-        # ─────────────────────────────────────────────────────────────────────
-        
-        x_before = np.zeros(n_window)
-        y_before = np.zeros(n_window)
-        for i in range(n_window):
-            # Mirror index: take from end of first n_window points, going backward
-            mirror_idx = n_window - 1 - i
-            # Reflect point about first endpoint (x[0], y[0])
-            x_before[i] = 2 * x[0] - x[mirror_idx]
-            y_before[i] = 2 * y[0] - y[mirror_idx]
-        
-        # ─────────────────────────────────────────────────────────────────────
-        # Step 3: Mirror points at end (reflected about last point)
-        # ─────────────────────────────────────────────────────────────────────
-        
-        x_after = np.zeros(n_window)
-        y_after = np.zeros(n_window)
-        for i in range(n_window):
-            # Mirror index: take from end of last n_window points, going backward
-            mirror_idx = n_pts - n_window + i
-            # Reflect point about last endpoint (x[-1], y[-1])
-            x_after[i] = 2 * x[-1] - x[mirror_idx]
-            y_after[i] = 2 * y[-1] - y[mirror_idx]
-        
-        if self.verbose:
-            print(f"    Mirrored {n_window} points at each endpoint")
-        
-        # ─────────────────────────────────────────────────────────────────────
-        # Step 4: Create extended arrays
-        # ─────────────────────────────────────────────────────────────────────
-        
-        x_ext = np.concatenate([x_before, x, x_after])
-        y_ext = np.concatenate([y_before, y, y_after])
-        n_ext = len(x_ext)
-        
-        # ─────────────────────────────────────────────────────────────────────
-        # Step 5: Apply weighted moving average to extended data
-        # ─────────────────────────────────────────────────────────────────────
-        
-        x_smooth_ext = np.zeros(n_ext)
-        y_smooth_ext = np.zeros(n_ext)
-        
-        for i in range(n_ext):
-            # Determine window bounds (symmetric around i)
-            i_start = max(0, i - n_window)
-            i_end = min(n_ext, i + n_window + 1)
-            
-            # Weighted average for x
-            weights_x = []
-            values_x = []
-            for j in range(i_start, i_end):
-                d = abs(j - i)  # Index distance
-                w = 1.0 - (d / n_window)  # Linear weight: 1 at center, 0 at edge
-                weights_x.append(w)
-                values_x.append(x_ext[j])
-            
-            x_smooth_ext[i] = np.average(values_x, weights=weights_x)
-            
-            # Weighted average for y
-            weights_y = []
-            values_y = []
-            for j in range(i_start, i_end):
-                d = abs(j - i)  # Index distance
-                w = 1.0 - (d / n_window)  # Linear weight: 1 at center, 0 at edge
-                weights_y.append(w)
-                values_y.append(y_ext[j])
-            
-            y_smooth_ext[i] = np.average(values_y, weights=weights_y)
-        
-        # ─────────────────────────────────────────────────────────────────────
-        # Step 6: Trim back to original extent
-        # ─────────────────────────────────────────────────────────────────────
-        
-        x_smooth = x_smooth_ext[n_window : n_window + n_pts]
-        y_smooth = y_smooth_ext[n_window : n_window + n_pts]
-        
-        if self.verbose:
-            print(f"    Smoothing complete")
-        
-        return x_smooth, y_smooth
+        dx = x - x0
+        y = a1 * np.sqrt(dx) + a2 * np.cbrt(dx)
+        return y
     
-    def _smooth_data(self, x: np.ndarray, y: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    def create_smooth_curve(self, num_points: int = 200) -> SmoothedShockCurve:
         """
-        Apply smoothing filter to y values using selected method.
-        
-        Parameters
-        ----------
-        x, y : np.ndarray
-            Input coordinates
-        
-        Returns
-        -------
-        x_smooth, y_smooth : np.ndarray
-            Smoothed coordinates
-        """
-        if self.smooth_method == "gaussian":
-            y_smooth = self._smooth_gaussian(y)
-            return x, y_smooth
-        
-        elif self.smooth_method == "savgol":
-            y_smooth = self._smooth_savgol(y)
-            return x, y_smooth
-        
-        elif self.smooth_method == "spline":
-            y_smooth = self._smooth_spline(x, y)
-            return x, y_smooth
-        
-        elif self.smooth_method == "moving_average":
-            x_smooth, y_smooth = self._apply_weighted_moving_average(x, y, 0.10 * self.x_end)
-            return x_smooth, y_smooth
-        
-        else:
-            raise ValueError(f"Unknown smoothing method: {self.smooth_method}")
-
-    def _smooth_gaussian(self, y: np.ndarray) -> np.ndarray:
-        """Gaussian filter smoothing."""
-        from scipy.ndimage import gaussian_filter1d
-        return gaussian_filter1d(y, sigma=self.smooth_level)
-
-    def _smooth_savgol(self, y: np.ndarray) -> np.ndarray:
-        """Savitzky-Golay filter smoothing."""
-        from scipy.signal import savgol_filter
-        # Window length as fraction of data
-        window = int(len(y) * self.smooth_level)
-        # Must be odd
-        if window % 2 == 0:
-            window += 1
-        window = max(5, min(window, len(y)))
-        polyorder = min(3, window - 1)
-        return savgol_filter(y, window_length=window, polyorder=polyorder)
-
-    def _smooth_spline(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
-        """Spline smoothing."""
-        spline = UnivariateSpline(x, y, s=self.smooth_level * len(x), k=3)
-        return spline(x)
-    
-    def create_smooth_curve(self,
-                        decimate_factor: int = 5,
-                        num_points: int = 200) -> SmoothedShockCurve:
-        """
-        Create smooth interpolant from raw shock data.
+        Create smooth shock curve from fitted series.
         
         Workflow:
-            1. Decimate raw data to remove high-freq noise
-            2. Apply selected smoothing method
-            3. Create spline interpolant
-            4. Extend curve to domain boundaries
-            5. Sample num_points from smooth curve
+            1. Extract raw data
+            2. Fit shock equation: y = a₁√(x-x₀) + a₂∛(x-x₀)
+            3. Sample num_points from fitted curve
+            4. Extend to domain boundaries
         
         Parameters
         ----------
-        decimate_factor : int
-            Decimation factor (1 = no decimation)
         num_points : int
-            Number of points to sample from smooth curve
+            Number of points to sample from fitted curve
         
         Returns
         --------
         result : SmoothedShockCurve
-            Smooth curve with x_smooth, y_smooth, and spline interpolant
+            Fitted shock curve with parameters and sampled points
         """
         if self.x_raw is None:
             self.extract_raw()
         
-        if self.verbose:
-            print(f"\n--- Smoothing ---")
-            print(f"  Method: {self.smooth_method}")
-            if self.smooth_method != "moving_average":
-                print(f"  Level: {self.smooth_level}")
+        # Fit shock series
+        x0, a1, a2, rms_error = self._fit_shock_series(self.x_raw, self.y_raw)
         
-        # Step 1: Decimate
-        x_dec, y_dec = self._decimate_data(decimate_factor)
-        if self.verbose:
-            print(f"  Decimation factor: {decimate_factor}")
-            print(f"  Points after decimation: {len(x_dec)}")
-        
-        # Step 2: Smooth
-        x_smooth, y_smooth = self._smooth_data(x_dec, y_dec)
-        
-        # Step 3: Create spline on smoothed data
-        spline = UnivariateSpline(x_smooth, y_smooth, s=0, k=3)
-        if self.verbose:
-            print(f"  Spline created (k=3)")
-        
-        # Step 4: Extend curve to domain boundaries
-        # Extrapolate backward to y=0
-        dx_start = x_smooth[1] - x_smooth[0]
-        dy_start = y_smooth[1] - y_smooth[0]
-        slope_start = dy_start / dx_start
-        
-        if y_smooth[0] > 0:
-            x_at_y0 = x_smooth[0] - y_smooth[0] / slope_start
-        else:
-            x_at_y0 = x_smooth[0]
-        
-        # Extrapolate forward to x=x_end
-        dx_end = x_smooth[-1] - x_smooth[-2]
-        dy_end = y_smooth[-1] - y_smooth[-2]
-        slope_end = dy_end / dx_end
-        
-        y_at_x_end = y_smooth[-1] + slope_end * (self.x_end - x_smooth[-1])
-        
-        if self.verbose:
-            print(f"  Extended curve:")
-            print(f"    Start: x={x_at_y0:.6f}, y=0 (from x={x_smooth[0]:.6f}, y={y_smooth[0]:.6f})")
-            print(f"    End: x={self.x_end:.6f}, y={y_at_x_end:.6f}")
-        
-        # Step 5: Sample num_points from extended curve (with optional clustering at nose)
+        # Sample num_points from fitted curve
         if self.x_power == 1.0:
             # Uniform sampling
-            x_eval = np.linspace(x_at_y0, self.x_end, num_points)
+            x_eval = np.linspace(x0, self.x_end, num_points)
         else:
             # Non-uniform sampling: cluster points near nose using power law
             t = np.linspace(0, 1, num_points)
-            x_eval = x_at_y0 + (self.x_end - x_at_y0) * t**self.x_power
+            x_eval = x0 + (self.x_end - x0) * t**self.x_power
             
             if self.verbose:
                 print(f"  Non-uniform x sampling: power = {self.x_power}")
-
-        y_eval = np.zeros_like(x_eval)
         
-        # Interior points (use spline)
-        mask_interior = (x_eval >= x_smooth[0]) & (x_eval <= x_smooth[-1])
-        y_eval[mask_interior] = spline(x_eval[mask_interior])
+        # Evaluate shock at sampled points
+        y_eval = self._evaluate_shock(x_eval, x0, a1, a2)
         
-        # Start extrapolation (before x_smooth[0])
-        mask_start = x_eval < x_smooth[0]
-        y_eval[mask_start] = y_smooth[0] + slope_start * (x_eval[mask_start] - x_smooth[0])
-        
-        # End extrapolation (after x_smooth[-1])
-        mask_end = x_eval > x_smooth[-1]
-        y_eval[mask_end] = y_smooth[-1] + slope_end * (x_eval[mask_end] - x_smooth[-1])
-        
-        # Force first point to y=0
+        # Ensure first point is at y=0 (shock nose)
         y_eval[0] = 0.0
         
         if self.verbose:
-            print(f"  Sampled {num_points} points from smooth curve")
-            print(f"  Final x range: {x_eval.min():.6f} to {x_eval.max():.6f}")
-            print(f"  Final y range: {y_eval.min():.6f} to {y_eval.max():.6f}")
-        
-        # Create final spline on extended, sampled data
-        spline_final = UnivariateSpline(x_eval, y_eval, s=0, k=3)
+            print(f"\n--- Curve Sampling ---")
+            print(f"  Sampled {num_points} points from fitted curve")
+            print(f"  x range: {x_eval.min():.6f} to {x_eval.max():.6f}")
+            print(f"  y range: {y_eval.min():.6f} to {y_eval.max():.6f}")
         
         return SmoothedShockCurve(
             x_raw=self.x_raw,
             y_raw=self.y_raw,
             x_smooth=x_eval,
             y_smooth=y_eval,
-            spline=spline_final,
+            x0=x0,
+            a1=a1,
+            a2=a2,
+            rms_error=rms_error,
         )
     
     def plot_comparison(self, smooth_result: SmoothedShockCurve,
                        figsize: Tuple[float, float] = (12, 6)):
         """
-        Plot raw vs smoothed shock curves.
+        Plot raw vs fitted shock curves.
         
         Parameters
         ----------
@@ -513,25 +309,25 @@ class ShockCurve2DExtractor:
         
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=figsize)
         
-        # Raw vs smoothed
+        # Raw vs fitted
         ax1.scatter(self.x_raw, self.y_raw, s=10, alpha=0.5, label='Raw data')
-        ax1.plot(smooth_result.x_smooth, smooth_result.y_smooth, 'r-', lw=2, label='Smooth curve')
+        ax1.plot(smooth_result.x_smooth, smooth_result.y_smooth, 'r-', lw=2, label='Fitted shock')
+        ax1.axvline(smooth_result.x0, color='g', linestyle='--', alpha=0.5, label=f'Nose x₀={smooth_result.x0:.4f}')
         ax1.set_xlabel('x  (m)', fontweight='bold')
         ax1.set_ylabel('y  (m)', fontweight='bold')
-        ax1.set_title('Shock Curve: Raw vs Smoothed', fontweight='bold')
+        ax1.set_title('Shock Curve: Raw vs Fitted', fontweight='bold')
         ax1.grid(True, alpha=0.3)
         ax1.legend()
         
-        # Zoomed view near boundary
-        ax2.scatter(self.x_raw, self.y_raw, s=10, alpha=0.5, label='Raw data')
-        ax2.plot(smooth_result.x_smooth, smooth_result.y_smooth, 'r-', lw=2, label='Smooth curve')
-        ax2.plot(smooth_result.x_smooth[0], smooth_result.y_smooth[0], 'go', markersize=8, label='Start (y=0)')
-        ax2.plot(smooth_result.x_smooth[-1], smooth_result.y_smooth[-1], 'mo', markersize=8, label='End (x=x_end)')
+        # Residuals
+        y_fit_raw = self._evaluate_shock(self.x_raw, smooth_result.x0, smooth_result.a1, smooth_result.a2)
+        residuals = self.y_raw - y_fit_raw
+        ax2.scatter(self.x_raw, residuals, s=10, alpha=0.5)
+        ax2.axhline(0, color='r', linestyle='--', lw=1)
         ax2.set_xlabel('x  (m)', fontweight='bold')
-        ax2.set_ylabel('y  (m)', fontweight='bold')
-        ax2.set_title('Shock Curve: Detailed View', fontweight='bold')
+        ax2.set_ylabel('Residual  (m)', fontweight='bold')
+        ax2.set_title(f'Fitting Residuals (RMS={smooth_result.rms_error:.2e})', fontweight='bold')
         ax2.grid(True, alpha=0.3)
-        ax2.legend()
         
         plt.tight_layout()
         return fig

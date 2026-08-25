@@ -119,6 +119,7 @@ class PointwiseGridBuilder:
         self.first_cell_height_m: Optional[float] = None
         self.blt_start: Optional[float] = None
         self.blt_end: Optional[float] = None
+        self.bl_resize: float = seed.grid_sizing.bl_resize
         self.shock_scale_x: float = 1.0
         self.shock_scale_y: float = 1.0
         self.shock_scale_z: float = 1.0
@@ -184,7 +185,7 @@ class PointwiseGridBuilder:
             self._build_sym_and_outflow_connectors()
             self._set_dimension_and_spacing()
             self._build_domains()
-            self._smooth_firstpass()
+            # self._smooth_firstpass()
             self._save_grid_2D()
 
             # ===== NEW: Extract metrics from 2D domains =====
@@ -354,6 +355,7 @@ class PointwiseGridBuilder:
         shock_x_y_scale = grid_seed.shock_x_y_scale
         shock_offset_inwards_x_factor = grid_seed.shock_offset_in_x_factor
         first_grid_height_start = grid_seed.user_first_cell_height_m
+        self.first_cell_height_m = first_grid_height_start
         self.shock_spacing_start = grid_seed.shock_spacing_start
         self.nose_spacing_wall = grid_seed.nose_spacing_wall
         RAMC_BASE = (RAMC_R * math.cos(RAMC_ANGLE) + math.tan(RAMC_ANGLE) * (RAMC_L - RAMC_R * (1 - math.sin(RAMC_ANGLE))))
@@ -369,8 +371,8 @@ class PointwiseGridBuilder:
 
         shock_offset_outward_y = shock_x_y_scale*shock_offset_outward_x
 
-        self.bl_push_factor_x = 1 + self.blt_start / RAMC_L
-        self.bl_push_factor_y = 1 + self.blt_end / RAMC_BASE
+        self.bl_push_factor_x = 1 + self.bl_resize*self.blt_start / RAMC_L
+        self.bl_push_factor_y = 1 + self.bl_resize*self.blt_end / RAMC_BASE
 
         self.shock_push_factor_x = 1 + shock_offset_outward_x / (RAMC_L + self.x_shock)
         self.shock_push_factor_y = 1 + shock_offset_outward_y / self.y_shock
@@ -415,14 +417,14 @@ class PointwiseGridBuilder:
         # === Important points for connector geometry ===   
         # The origin 0,0,0 is at the nose of the RAMC vehicle      
         self.pt1  = (0,0,0)
-        self.pt2  = (0-self.blt_start,0,0)
+        self.pt2  = (0-self.bl_resize*self.blt_start,0,0)
         self.pt3  = (0-self.x_shock+shock_offset_inward_x,0,0)
         self.pt4  = (0-self.x_shock,0,0)
         self.pt5  = (0-self.x_shock-shock_offset_outward_x,0,0)
         self.pt6  = (RAMC_L,self.y_shock+shock_offset_outward_y,0)
         self.pt7  = (RAMC_L,self.y_shock,0)
         self.pt8  = (RAMC_L,self.y_shock-shock_offset_inward_y,0)
-        self.pt9  = (RAMC_L,RAMC_BASE+self.blt_end,0)
+        self.pt9  = (RAMC_L,RAMC_BASE+self.bl_resize*self.blt_end,0)
         self.pt10 = (RAMC_L,RAMC_BASE,0)
         self.pt11 = (RAMC_L,0,0)
         self.pt12 = (RAMC_R,0,0)
@@ -708,6 +710,7 @@ class PointwiseGridBuilder:
         with self.pw.Application.begin("Modify", bl_connectors) as m:
             dist = self.connectors['sym1'].getDistribution(1)
             dist.setBeginSpacing(self.first_cell_height_m)
+            print("first grid height")
             print(self.first_cell_height_m)
             dist = self.connectors['out1'].getDistribution(1)
             dist.setBeginSpacing(self.first_grid_height_end)

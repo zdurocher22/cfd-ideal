@@ -233,8 +233,6 @@ class CaseBuilder:
             isosurface_file=iso_file,
             x_end=self.seed.geometry.total_length_m,
             z_tolerance=1e-10,
-            smoothing_method="gaussian",
-            smoothing_level=0.1,
             x_clustering_power=2.0,
             verbose=True
         )
@@ -244,7 +242,6 @@ class CaseBuilder:
         
         # Create smooth curve
         smooth_result = curve_extractor.create_smooth_curve(
-            decimate_factor=5,
             num_points=200
         )
         

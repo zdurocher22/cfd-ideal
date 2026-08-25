@@ -31,7 +31,8 @@ grid_sizing:
   extrusion_angle_deg: 6.0
   lengthwise_dim: 80
   first_cell_height_method: "user_given"
-  user_first_cell_height_m: 0.00005
+  user_first_cell_height_m: 0.00002
+  bl_resize: 0.5
 
 physics:
   ivisc: 1                    # 0=inviscid, 1=viscous
@@ -45,7 +46,7 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\testing_scaling_downstream"  # for shock shaping
+  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\conjugate_heat_transfer\\static_85km"  # for shock shaping
   
   important:
     nstop: 20000
