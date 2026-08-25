@@ -29,6 +29,7 @@ rclone sync $LOCAL_ROOT $REMOTE_ROOT `
   --include "*.inp" `
   --include "*.sh" `
   --include "*.scr" `
+  --include "trajectory.dat" `
   --exclude "*" `
   -v `
   --progress

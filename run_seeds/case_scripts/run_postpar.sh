@@ -3,7 +3,7 @@
 #SBATCH -n 8
 source /etc/profile
 export US3D_LICENSE=29750@nlp-0
-module use /home/gridsan/zdurocher/opt/us3d/1.2.0
+module use /home/gridsan/zdurocher/opt/us3d/1.2.2
 module load us3d-module
 module load mpi/openmpi-4.1.8
 #us3d-prepar --grid=AFRL_3D_15Mi.cas --output=grid.h5 --conn=conn.h5

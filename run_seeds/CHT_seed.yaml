@@ -1,0 +1,108 @@
+case:
+  description: "RAM-C at M=23.9, 30km altitude"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\conjugate_heat_transfer\\static_85km"
+  tags: ["hypersonic", "blunt-cone", "ram-c"]
+
+freestream_conditions:
+  altitude_m: 85300
+  mach_number: 26.84
+  atmosphere_model: "nrlmsise00"
+  temperature_k: 202.09
+  pressure_pa: 0.419653
+  velocity_ms: 7649
+  angle_of_attack_deg: 0.0
+  angle_of_sideslip_deg: 0.0
+
+geometry:
+  nose_radius_m: 0.1524
+  total_length_m: 1.2954
+  cone_angle_deg: 9.0
+
+grid_sizing:
+  shock_offset_out_x: 0.06
+  shock_x_y_scale: 8
+  shock_offset_in_x_factor: 0.4
+  shock_spacing_start: 0.0005
+  nose_spacing_wall: 0.0001
+  boundary_layer_dim: 15
+  shock_outer_dim: 30
+  shock_inner_dim: 15
+  filler_dim: 10
+  extrusion_angle_deg: 6.0
+  lengthwise_dim: 80
+  first_cell_height_method: "user_given"
+  user_first_cell_height_m: 0.00005
+
+physics:
+  ivisc: 1                    # 0=inviscid, 1=viscous
+  ivib: 2                     # 0=off
+  ichem: 0                    # 0=off
+  itrb: 0                     # 0=laminar
+  ivmod: 1                    # 1=Blottner
+  idmod: 0                    # 0=off
+
+boundary_layer: {}
+
+solver:
+  gas_species: "Air"
+  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\starting_ramc\\testing_scaling_downstream"  # for shock shaping
+  
+  important:
+    nstop: 20000
+    impl: 2                   # FMDP
+    ibase: 0                  # Steger-Warming
+    idiss_g: 0                # No artificial dissipation
+    iorder: 2                 # 2nd order
+    iuem: 3                   # MUSCL variant
+    kbl: 15                    # BL cells
+    cfl_schedule:
+      - [0, 0.01]
+      - [50, 0.05]
+      - [100, 0.1]
+      - [150, 0.3]
+      - [200, 0.5]
+      - [250, 1.0]
+      - [300, 2.0]
+      - [400, 4.0]
+      - [500, 8.0]
+      - [1000, 0.01]
+      - [1050, 0.05]
+      - [1100, 0.1]
+      - [1150, 0.3]
+      - [1200, 0.5]
+      - [1250, 1.0]
+      - [1300, 2.0]
+      - [1400, 4.0]
+      - [3000, 0.01]
+      - [3050, 0.05]
+      - [3100, 0.1]
+      - [3150, 0.3]
+      - [3200, 0.5]
+      - [3250, 1.0]
+      - [3300, 2.0]
+      - [3400, 4.0]
+  
+  default:
+    ires: 31
+    nplot: 5000
+    iconr: 0
+    kmax: 6
+    kmaxo: 4
+    ikmod: -999
+    icfl: 1
+    dtfix: 0.0
+    iman: 50
+    npfac: 0
+    npvol: 0
+    cfl: 0.1
+    epsj: 0.3
+    wdis: 0.002
+  
+  boundary_conditions:
+    zone_init: 0
+    zone_inflow: 4
+    zone_outflow: 5
+    zone_symmetry: 6
+    zone_walls: 7
+    inflow_vibrational_temperature_k: 202.09
+    wall_temperature_k: 308.0
