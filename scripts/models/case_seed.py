@@ -55,10 +55,8 @@ class GridSizingParameters:
     shock_offset_in_x_factor: float
     shock_spacing_start: float
     nose_spacing_wall: float
-    boundary_layer_dim: int
-    shock_outer_dim: int
-    shock_inner_dim: int
-    filler_dim: int
+    outer_dim: int
+    inner_dim: int
 
     extrusion_angle_deg: float = 6.0
     lengthwise_dim: int = 120
@@ -67,7 +65,6 @@ class GridSizingParameters:
     
     first_cell_height_method: str = "atay_yapici"
     user_first_cell_height_m: float = 0.001
-    bl_resize: float = 1.0
 
 
 @dataclass
@@ -265,17 +262,12 @@ class CaseSeed:
                 'shock_offset_in_x_factor': self.grid_sizing.shock_offset_in_x_factor,
                 'shock_spacing_start': self.grid_sizing.shock_spacing_start,
                 'nose_spacing_wall': self.grid_sizing.nose_spacing_wall,
-                'boundary_layer_dim': self.grid_sizing.boundary_layer_dim,
-                'shock_outer_dim': self.grid_sizing.shock_outer_dim,
-                'shock_inner_dim': self.grid_sizing.shock_inner_dim,
-                'filler_dim': self.grid_sizing.filler_dim,
                 'extrusion_angle_deg': self.grid_sizing.extrusion_angle_deg,
                 'lengthwise_dim': self.grid_sizing.lengthwise_dim,
                 'inner_dim': self.grid_sizing.inner_dim,
                 'outer_dim': self.grid_sizing.outer_dim,
                 'first_cell_height_method': self.grid_sizing.first_cell_height_method,
                 'user_first_cell_height_m': self.grid_sizing.user_first_cell_height_m,
-                'bl_resize': self.grid_sizing.bl_resize,
             },
             'physics': {
                 'ivisc': self.physics.ivisc,
@@ -387,14 +379,6 @@ class CaseSeed:
             errors['shock_spacing_start'] = "Must be > 0"
         if self.grid_sizing.nose_spacing_wall <= 0:
             errors['nose_spacing_wall'] = "Must be > 0"
-        if self.grid_sizing.boundary_layer_dim < 2:
-            errors['boundary_layer_dim'] = "Must be >= 2"
-        if self.grid_sizing.shock_outer_dim < 2:
-            errors['shock_outer_dim'] = "Must be >= 2"
-        if self.grid_sizing.shock_inner_dim < 2:
-            errors['shock_inner_dim'] = "Must be >= 2"
-        if self.grid_sizing.filler_dim < 2:
-            errors['filler_dim'] = "Must be >= 2"
         if not (0 < self.grid_sizing.extrusion_angle_deg < 90):
             errors['extrusion_angle_deg'] = "Must be between 0 and 90 degrees"
         

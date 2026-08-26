@@ -47,14 +47,11 @@ class CaseSeedReader:
             grid_sizing = seed_data.get('grid_sizing', {})
             
             return {
-                'inner_layers': grid_sizing.get('boundary_layer_dim')+grid_sizing.get('filler_dim')+grid_sizing.get('shock_inner_dim') - 2,
-                'BL_layers': grid_sizing.get('boundary_layer_dim'),
-                'filler_layers': grid_sizing.get('filler_dim')+grid_sizing.get('shock_inner_dim') - 1,
-                'outer_layers': grid_sizing.get('shock_outer_dim'),
+                'inner_layers': grid_sizing.get('inner_dim'),
+                'outer_layers': grid_sizing.get('outer_dim'),
                 'flowwise_points': grid_sizing.get('lengthwise_dim'),
                 'nose_spacing': grid_sizing.get('nose_spacing_wall'),
                 'shock_spacing': grid_sizing.get('shock_spacing_start'),
-                # 'target_yplus': grid_sizing.get('target_yplus'),
                 # 'downstream_growth_factor_body': grid_sizing.get('downstream_growth_factor_body'),
                 'downstream_growth_factor_shock': grid_sizing.get('shock_x_y_scale'),
                 'first_cell_height': grid_sizing.get('user_first_cell_height_m'),
@@ -759,19 +756,17 @@ class FVSInnerDomainReader:
     and calculates perpendicular distance from each node to the wall.
     """
     
-    def __init__(self, fvs_path: Path, bl_layers: int = None, filler_layers: int = None, outer_layers: int = None):
+    def __init__(self, fvs_path: Path, inner_layers: int = None, outer_layers: int = None):
         """
         Initialize reader.
         
         Args:
             fvs_path: Path to fvs.dat file
-            bl_layers: Number of boundary layer points (optional, can be inferred from grid)
-            filler_layers: Number of filler layer points (optional)
+            inner_layers: Number of inner layer points (optional, can be inferred from grid)
             outer_layers: Number of outer layer points (optional)
         """
         self.fvs_path = Path(fvs_path)
-        self.bl_layers = bl_layers
-        self.filler_layers = filler_layers
+        self.inner_layers = inner_layers
         self.outer_layers = outer_layers
     
     def _parse_fvs_header(self) -> int:
@@ -971,14 +966,13 @@ class FVSInnerDomainReader:
         print(f'\n  Filling grid using make_col_to_grid_map...')
         
         # If layer information is available, use make_col_to_grid_map for structured mapping
-        if self.bl_layers is not None and self.filler_layers is not None and self.outer_layers is not None:
+        if self.inner_layers is not None and self.outer_layers is not None:
             # Use make_col_to_grid_map with proper layer structure
             map_to_grid, jmax = make_col_to_grid_map(
                 N=N,
                 E=0,  # Not used for nodal mapping
                 flowwise_points=n_x,
-                bl_layers=self.bl_layers,
-                filler_layers=self.filler_layers,
+                inner_layers=self.inner_layers,
                 outer_layers=self.outer_layers,
                 logger=logger
             )
@@ -1286,7 +1280,7 @@ class TecplotGridReader:
     Follows pattern of CaseSeedReader: returns empty/None on error, no exceptions raised.
     
     Assumptions:
-      - 3-layer grid structure (BL, filler, outer)
+      - 2-layer grid structure (inner, outer)
       - First N//2 nodal entries correspond to z=0 layer
       - Requires case_seed.yaml to read grid sizing parameters
     """
@@ -1350,11 +1344,10 @@ class TecplotGridReader:
             grid_sizing = seed_reader.read_grid_sizing()
             
             flowwise_points = grid_sizing.get('flowwise_points')
-            bl_layers = grid_sizing.get('BL_layers')
-            filler_layers = grid_sizing.get('filler_layers')
+            inner_layers = grid_sizing.get('inner_layers')
             outer_layers = grid_sizing.get('outer_layers')
             
-            if not all([flowwise_points, bl_layers, filler_layers, outer_layers]):
+            if not all([flowwise_points, inner_layers, outer_layers]):
                 logger.error('Could not read all required grid sizing parameters from case_seed')
                 return {}
             
@@ -1381,8 +1374,8 @@ class TecplotGridReader:
             # Map to grids
             grids = map_nodal_vars_to_grid(
                 data_dict, header_meta,
-                int(flowwise_points), int(bl_layers),
-                int(filler_layers), int(outer_layers),
+                int(flowwise_points), int(inner_layers),
+                int(outer_layers),
                 logger=logger
             )
             
@@ -1494,11 +1487,10 @@ class TecplotGridReader:
             grid_sizing = seed_reader.read_grid_sizing()
             
             flowwise_points = grid_sizing.get('flowwise_points')
-            bl_layers = grid_sizing.get('BL_layers')
-            filler_layers = grid_sizing.get('filler_layers')
+            inner_layers = grid_sizing.get('inner_layers')
             outer_layers = grid_sizing.get('outer_layers')
             
-            if not all([flowwise_points, bl_layers, filler_layers, outer_layers]):
+            if not all([flowwise_points, inner_layers, outer_layers]):
                 logger.error('Could not read all required grid sizing parameters from case_seed')
                 return {}
             
@@ -1538,8 +1530,8 @@ class TecplotGridReader:
             # Create cell-centered grid mapping
             map_to_cells, jmax_cell = make_col_to_cellcenter_map(
                 N, E,
-                int(flowwise_points), int(bl_layers),
-                int(filler_layers), int(outer_layers),
+                int(flowwise_points), int(inner_layers),
+                int(outer_layers),
                 logger=logger
             )
             

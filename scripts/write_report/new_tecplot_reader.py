@@ -5,14 +5,14 @@ Robust parser for Tecplot ASCII files (.dat) with full grid extraction and Excel
 Uses logging for error handling; no exceptions raised in parsing functions.
 
 Grid Structure Assumptions:
-  - 3-layer structure: boundary layer (BL) → filler → outer shock region
+  - 2-layer structure: inner (wall-to-shock) → outer (shock to domain boundary)
   - Layer overlap: 1 node (affects jmax calculation)
   - z=0 layer contains first N//2 nodal entries (configurable via half_split parameter)
   - Nodal and cell-centered variables separated by VARLOCATION header directive
 
 Module Constants:
-  LAYER_REGIONS: List of region names in order (BL, filler, outer)
-  NUM_REGIONS: Number of regions (always 3 for this structure)
+  LAYER_REGIONS: List of region names in order (inner, outer)
+  NUM_REGIONS: Number of regions (always 2 for this structure)
   LAYER_OVERLAP: Overlap between consecutive layers in node count
 """
 
@@ -28,8 +28,8 @@ import matplotlib.pyplot as plt
 # MODULE CONSTANTS
 # ═════════════════════════════════════════════════════════════════════════════
 
-# Grid structure: 3-layer system (boundary layer, filler, outer shock)
-LAYER_REGIONS = ['BL', 'filler', 'outer']
+# Grid structure: 2-layer system (inner: wall-to-shock, outer: shock-to-domain-boundary)
+LAYER_REGIONS = ['inner', 'outer']
 NUM_REGIONS = len(LAYER_REGIONS)
 LAYER_OVERLAP = 1  # Nodes overlap between consecutive layers
 
@@ -451,13 +451,12 @@ def make_col_to_grid_map(
     N: int,
     E: int,
     flowwise_points: int,
-    bl_layers: int,
-    filler_layers: int,
+    inner_layers: int,
     outer_layers: int,
     logger: Optional[logging.Logger] = None
 ) -> Optional[Tuple[np.ndarray, int]]:
     """
-    Create mapping from column data to 2D grid.
+    Create mapping from column data to 2D grid for 2-layer structure.
     
     Returns:
         (map_to_grid, jmax) or (None, None) on failure
@@ -467,14 +466,14 @@ def make_col_to_grid_map(
     
     try:
         # Validate inputs
-        if any(x <= 0 for x in [bl_layers, filler_layers, outer_layers, flowwise_points]):
+        if any(x <= 0 for x in [inner_layers, outer_layers, flowwise_points]):
             logger.error(
-                f'Invalid layer counts: BL={bl_layers}, filler={filler_layers}, '
+                f'Invalid layer counts: inner={inner_layers}, '
                 f'outer={outer_layers}, flowwise={flowwise_points}'
             )
             return None, None
 
-        jmax = bl_layers + filler_layers + outer_layers - (NUM_REGIONS - 1)
+        jmax = inner_layers + outer_layers - (NUM_REGIONS - 1)
 
         if jmax <= 0:
             logger.error(f'Computed jmax={jmax} is invalid (non-positive)')
@@ -483,65 +482,46 @@ def make_col_to_grid_map(
         map_to_grid = np.zeros((N, 2), dtype=int)
         row = 0
 
-        # BL perimeter
+        # Inner layer perimeter (wall to shock)
         for i in range(flowwise_points):
             map_to_grid[row, :] = (flowwise_points - i - 1, 0)
             row += 1
 
-        for i in range(bl_layers - 2):
+        for i in range(inner_layers - 2):
             map_to_grid[row, :] = (0, 1 + i)
             row += 1
 
         for i in range(flowwise_points):
-            map_to_grid[row, :] = (i, bl_layers - 1)
+            map_to_grid[row, :] = (i, inner_layers - 1)
             row += 1
 
-        for i in range(bl_layers - 2):
-            map_to_grid[row, :] = (flowwise_points - 1, bl_layers - 2 - i)
+        for i in range(inner_layers - 2):
+            map_to_grid[row, :] = (flowwise_points - 1, inner_layers - 2 - i)
             row += 1
 
-        # BL interior
-        for j in range(bl_layers - 2):
+        # Inner layer interior
+        for j in range(inner_layers - 2):
             for i in range(flowwise_points - 2):
                 map_to_grid[row, :] = (flowwise_points - 2 - i, 1 + j)
                 row += 1
 
-        # Filler perimeter
-        for i in range(filler_layers - 2):
-            map_to_grid[row, :] = (0, bl_layers + i)
+        # Outer layer perimeter (shock to domain boundary)
+        for i in range(outer_layers - 2):
+            map_to_grid[row, :] = (0, inner_layers + i)
             row += 1
 
         for i in range(flowwise_points):
-            map_to_grid[row, :] = (i, bl_layers - 1 + filler_layers - 1)
-            row += 1
-
-        for i in range(filler_layers - 2):
-            map_to_grid[row, :] = (flowwise_points - 1, bl_layers - 1 + filler_layers - 2 - i)
-            row += 1
-
-        # Filler interior
-        for j in range(filler_layers - 2):
-            for i in range(flowwise_points - 2):
-                map_to_grid[row, :] = (flowwise_points - 2 - i, bl_layers + j)
-                row += 1
-
-        # Outer perimeter
-        for i in range(outer_layers - 2):
-            map_to_grid[row, :] = (0, bl_layers + filler_layers - 1 + i)
-            row += 1
-
-        for i in range(flowwise_points):
-            map_to_grid[row, :] = (i, bl_layers - 1 + filler_layers - 1 + outer_layers - 1)
+            map_to_grid[row, :] = (i, inner_layers - 1 + outer_layers - 1)
             row += 1
 
         for i in range(outer_layers - 2):
-            map_to_grid[row, :] = (flowwise_points - 1, bl_layers - 1 + filler_layers - 1 + outer_layers - 2 - i)
+            map_to_grid[row, :] = (flowwise_points - 1, inner_layers - 1 + outer_layers - 2 - i)
             row += 1
 
-        # Outer interior
+        # Outer layer interior
         for j in range(outer_layers - 2):
             for i in range(flowwise_points - 2):
-                map_to_grid[row, :] = (flowwise_points - 2 - i, bl_layers - 1 + filler_layers + j)
+                map_to_grid[row, :] = (flowwise_points - 2 - i, inner_layers + j)
                 row += 1
 
         if row != N:
@@ -560,13 +540,14 @@ def make_col_to_cellcenter_map(
     N: int,
     E: int,
     flowwise_points: int,
-    bl_layers: int,
-    filler_layers: int,
+    inner_layers: int,
     outer_layers: int,
     logger: Optional[logging.Logger] = None
 ) -> Optional[Tuple[np.ndarray, int]]:
     """
-    Create mapping from column data to 2D cell-centered grid.
+    Create mapping from column data to 2D cell-centered grid for 2-layer structure.
+    
+    Cell-centered grids are (flowwise_points - 1) × (jmax_nodal - 1).
     
     Returns:
         (map_to_grid, jmax) or (None, None) on failure
@@ -576,14 +557,18 @@ def make_col_to_cellcenter_map(
     
     try:
         # Validate inputs
-        if any(x <= 0 for x in [bl_layers, filler_layers, outer_layers, flowwise_points]):
+        if any(x <= 0 for x in [inner_layers, outer_layers, flowwise_points]):
             logger.error(
-                f'Invalid layer counts: BL={bl_layers}, filler={filler_layers}, '
+                f'Invalid layer counts: inner={inner_layers}, '
                 f'outer={outer_layers}, flowwise={flowwise_points}'
             )
             return None, None
 
-        jmax = bl_layers + filler_layers + outer_layers - (NUM_REGIONS - 1) - 1
+        # Nodal jmax
+        jmax_nodal = inner_layers + outer_layers - (NUM_REGIONS - 1)
+        
+        # Cell-centered jmax = jmax_nodal - 1
+        jmax = jmax_nodal - 1
 
         if jmax <= 0:
             logger.error(f'Computed jmax={jmax} is invalid (non-positive)')
@@ -592,7 +577,8 @@ def make_col_to_cellcenter_map(
         map_to_grid = np.zeros((E, 2), dtype=int)
         row = 0
 
-        for j in range(bl_layers + filler_layers + outer_layers - 1 - 1 - 1):
+        # Map cells: (flowwise_points - 1) × (jmax_nodal - 1)
+        for j in range(jmax):
             for i in range(flowwise_points - 1):
                 map_to_grid[row, :] = (i, j)
                 row += 1
@@ -617,8 +603,7 @@ def map_nodal_vars_to_grid(
     data_dict: Dict[str, np.ndarray],
     header_meta: Dict[str, Optional[object]],
     flowwise_points: int,
-    bl_layers: int,
-    filler_layers: int,
+    inner_layers: int,
     outer_layers: int,
     x_name: Optional[str] = None,
     y_name: Optional[str] = None,
@@ -627,7 +612,7 @@ def map_nodal_vars_to_grid(
     logger: Optional[logging.Logger] = None
 ) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]]:
     """
-    Build 2D x, y, z grids from parsed nodal arrays using the column->grid mapping.
+    Build 2D x, y, z grids from parsed nodal arrays using the column->grid mapping for 2-layer structure.
     
     Assumptions:
       - First half_split entries (or N//2 if not specified) correspond to z=0 layer
@@ -637,8 +622,7 @@ def map_nodal_vars_to_grid(
         data_dict: Parsed variable data
         header_meta: Header metadata
         flowwise_points: Grid flowwise dimension
-        bl_layers: BL layer count
-        filler_layers: Filler layer count
+        inner_layers: Inner layer count
         outer_layers: Outer layer count
         x_name: Override x variable name
         y_name: Override y variable name
@@ -703,7 +687,7 @@ def map_nodal_vars_to_grid(
         
         try:
             map_to_grid, jmax = make_col_to_grid_map(
-                half, int(header_meta.get('E', 0)), flowwise_points, bl_layers, filler_layers, outer_layers, logger
+                half, int(header_meta.get('E', 0)), flowwise_points, inner_layers, outer_layers, logger
             )
             if map_to_grid is None:
                 return None, None, None

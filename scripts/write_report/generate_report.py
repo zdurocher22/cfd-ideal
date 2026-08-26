@@ -299,16 +299,14 @@ def main():
             n_y = results.grid_generation.inner_layers
             
             # Get layer information from seed values (if available)
-            bl_layers = seed_values.get('BL_layers')
-            filler_layers = seed_values.get('filler_layers')
+            inner_layers = seed_values.get('inner_layers')
             outer_layers = seed_values.get('outer_layers')
             
             if fvs_path.exists() and n_x and n_y and BLTs is not None:
                 # Read and organize FVS data with layer information if available
                 fvs_reader = FVSInnerDomainReader(
                     fvs_path,
-                    bl_layers=bl_layers,
-                    filler_layers=filler_layers,
+                    inner_layers=inner_layers,
                     outer_layers=outer_layers
                 )
                 fvs_data = fvs_reader.read_and_organize(n_x=n_x, n_y=n_y)
