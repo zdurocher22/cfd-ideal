@@ -12,6 +12,77 @@ import json
 import numpy as np
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+# TECPLOT DATA STRUCTURES (Unified FVS + wvars containers)
+# ══════════════════════════════════════════════════════════════════════════════
+
+@dataclass
+class NodalData:
+    """Nodal coordinate data (x, y, z)."""
+    x: np.ndarray       # Shape: (n_x,) for 1D or (n_x, n_y) for 2D
+    y: np.ndarray
+    z: np.ndarray
+
+
+@dataclass
+class CellCenteredData:
+    """Cell-centered coordinates + field variables."""
+    x: np.ndarray       # Calculated from nodal coordinates
+    y: np.ndarray
+    z: np.ndarray
+    variables: Dict[str, np.ndarray] = field(default_factory=dict)  # 'pressure', 'temperature', 'blt', etc.
+
+
+@dataclass
+class WallVariablesContainer:
+    """wvars.dat: wall-aligned 1D data (cell-centered on wall)."""
+    nodal: NodalData                    # (n_x,) nodal coordinates
+    cell_centered: CellCenteredData     # (n_x-1,) cell-centered data + calculated centers
+
+
+@dataclass
+class FVSContainer:
+    """fvs.dat: structured 2D grid data."""
+    nodal: NodalData                    # (n_x, n_y) nodal coordinates
+    cell_centered: CellCenteredData     # (n_x-1, n_y-1) cell-centered field data
+
+
+@dataclass
+class AllTecplotData:
+    """
+    Unified container for all tecplot data (wvars + fvs).
+    
+    Contains nodal and cell-centered data with explicit separation.
+    All cell center coordinates are calculated and included.
+    """
+    wvars: WallVariablesContainer
+    fvs: FVSContainer
+    
+    # Metadata (non-derivable)
+    variable_names: List[str] = field(default_factory=list)
+    num_nodal_variables: int = 0
+    num_cell_centered_variables: int = 0
+    
+    # Derived/special data
+    distance_from_wall: Optional[np.ndarray] = None  # (n_x, n_y) nodal: perpendicular distance to wall
+    field_statistics: Dict[str, 'StatisticsSummary'] = field(default_factory=dict)
+    inner_layers_mask: Optional[np.ndarray] = None    # (n_x, n_y) nodal: boolean mask for layer identification
+    
+    def to_dict(self) -> Dict:
+        """Convert to serializable dict (excludes numpy arrays)."""
+        return {
+            'variable_names': self.variable_names,
+            'num_nodal_variables': self.num_nodal_variables,
+            'num_cell_centered_variables': self.num_cell_centered_variables,
+            'field_statistics': {
+                name: stats.to_dict() 
+                for name, stats in self.field_statistics.items()
+            },
+        }
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+
 @dataclass
 class StatisticsSummary:
     """Summary statistics for a single variable."""
@@ -242,6 +313,9 @@ class CFDRunResults:
 
     # Line profiles
     line_profiles: LineProfileResults = field(default_factory=LineProfileResults)
+    
+    # Tecplot data (unified wvars + fvs container)
+    tecplot_data: Optional[AllTecplotData] = None
     
     # Output paths
     report_output_dir: Optional[Path] = None

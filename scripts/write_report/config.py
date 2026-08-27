@@ -95,9 +95,20 @@ class ConfigLoader:
             return default
     
     def resolve_case_dir(self) -> Path:
-        """Resolve case directory to absolute path."""
-        case_dir = Path(self.get('run', 'case_dir', default='.')).expanduser()
-        return case_dir.resolve()
+        """
+        Resolve case directory to absolute path.
+        
+        When case_dir is '.', resolves relative to the config file location.
+        """
+        case_dir = self.get('run', 'case_dir', default='.')
+        case_path = Path(case_dir).expanduser()
+        
+        # If case_dir is relative and we have a config file, resolve relative to config file
+        if not case_path.is_absolute() and self.config_path:
+            config_dir = self.config_path.resolve().parent
+            case_path = config_dir / case_path
+        
+        return case_path.resolve()
     
     def resolve_file_path(self, file_key: str) -> Path:
         """

@@ -10,7 +10,6 @@ If no config file specified, looks for config.yaml in current directory.
 """
 
 import sys
-import io
 import numpy as np
 
 # Fix Windows Unicode encoding
@@ -25,9 +24,10 @@ from datetime import datetime
 # Import our modules
 from config import ConfigLoader
 from readers import (
-    ConvergenceReader, WallVariablesReader, FieldStatsExtractor, InputFileReader, CaseSeedReader, GridMetricsReader, FVSInnerDomainReader, count_nodes_in_BL,
-    TecplotGridReader, TecplotExcelExporter
+    ConvergenceReader, InputFileReader, CaseSeedReader, GridMetricsReader,
+    count_cells_in_BL
 )
+from unified_tecplot_reader import UnifiedTecplotReader
 from plot_convergence import generate_convergence_plots
 from plot_wvars import plot_wall_variables, compute_wall_statistics
 from tecplot_runner import TecplotBatchRunner
@@ -125,32 +125,40 @@ def main():
         print(f'  WARNING: could not read grid details: {e}')
 
     # ══════════════════════════════════════════════════════════════════════════
-    # STEP 1.6.5: Read FVS grid data
+    # STEP 1.6.5: Initialize unified tecplot reader (will read both files ONCE)
     # ══════════════════════════════════════════════════════════════════════════
     
-    print('Reading FVS grid data...')
+    print('Preparing unified tecplot reader...')
+    tecplot_reader = None
+    tecplot_data = None
     fvs_grids = {}
+    
     try:
+        wvars_path = config.resolve_file_path('wvars_path')
         fvs_path = config.resolve_file_path('fvs_path')
         case_seed_path = config.resolve_file_path('case_seed_path')
         
-        if fvs_path.exists() and case_seed_path.exists():
-            tecplot_reader = TecplotGridReader(fvs_path, case_seed_path, verbose=False)
-            fvs_grids = tecplot_reader.read_grids()
-            
-            if fvs_grids:
-                print(f'  FVS grids loaded: shape={fvs_grids["x_grid"].shape}')
-            else:
-                print('  WARNING: FVS grid reading returned empty result')
+        # Get grid dimensions from case seed (already read in STEP 1.6)
+        n_x = results.grid_generation.flowwise_points
+        n_y_inner = results.grid_generation.inner_layers
+        n_y_outer = results.grid_generation.outer_layers
+        
+        if wvars_path.exists() and fvs_path.exists() and n_x > 0:
+            tecplot_reader = UnifiedTecplotReader(
+                wvars_path=wvars_path,
+                fvs_path=fvs_path,
+                n_x=n_x,
+                n_y_inner=n_y_inner,
+                n_y_outer=n_y_outer,
+                verbose=False
+            )
+            # Note: Will call tecplot_reader.read_all() later when needed
+            print(f'  ✓ Tecplot reader initialized: n_x={n_x}, n_y_inner={n_y_inner}, n_y_outer={n_y_outer}')
         else:
-            missing = []
-            if not fvs_path.exists():
-                missing.append('fvs_path')
-            if not case_seed_path.exists():
-                missing.append('case_seed_path')
-            print(f'  WARNING: skipping FVS grids (missing {", ".join(missing)})')
+            print(f'  WARNING: Cannot initialize tecplot reader (missing files or grid dimensions)')
     except Exception as e:
-        print(f'  WARNING: could not read FVS grids: {e}')
+        print(f'  WARNING: Could not initialize tecplot reader: {e}')
+        tecplot_reader = None
 
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 1.7: Read SLURM job metadata
@@ -233,138 +241,111 @@ def main():
 
 
     # ══════════════════════════════════════════════════════════════════════════
-    # STEP 3: Read wall variables
+    # STEP 3: Read wall variables (using unified tecplot reader)
     # ══════════════════════════════════════════════════════════════════════════
     
-    print('Reading wall variables...')
+    print('Reading wall variables (via unified tecplot reader)...')
     try:
-        wvars_path = config.resolve_file_path('wvars_path')
-        wvars_reader = WallVariablesReader(wvars_path)
-        wall_data = wvars_reader.read_wall_variables()
-        
-        # Generate wall variable plots
-        print('  Generating wall variable plots...')
-        results.wall_quantities.figures = plot_wall_variables(wall_data)
-        
-        # Compute statistics
-        print('  Computing wall statistics...')
-        wall_stats = compute_wall_statistics(wall_data)
-        
-        # Store statistics in results
-        from data_structures import StatisticsSummary
-        for varname, stats_dict in wall_stats.items():
-            results.wall_quantities.statistics[varname] = StatisticsSummary(
-                min=stats_dict['min'],
-                max=stats_dict['max'],
-                mean=stats_dict['mean'],
-                location_of_max=stats_dict['max_location'],
-            )
-        
-        results.wall_quantities.n_points = wall_data['x_cell'].shape[0]
-        
-        # ──────────────────────────────────────────────────────────────────────
-        # NEW: Extract boundary layer thickness (BLT/delta) from wvars
-        # ──────────────────────────────────────────────────────────────────────
-        
-        print('  Extracting boundary layer thickness from wvars...')
-        try:
-            n_x = results.grid_generation.flowwise_points
-            n_y = results.grid_generation.inner_layers
+        # Read tecplot data ONCE using unified reader
+        if tecplot_reader is not None:
+            print('  Calling tecplot_reader.read_all()...')
+            tecplot_data = tecplot_reader.read_all()
+            results.tecplot_data = tecplot_data
             
-            if 'delta' in wall_data:
-                # BLT from wvars (199 cell-centered values)
-                BLTs_cells = wall_data['delta']
-                
-                # Extend from 199 cells to 200 nodes by repeating last value
-                BLTs = np.append(BLTs_cells, BLTs_cells[-1])
-                
-                print(f'  Extracted {len(BLTs)} BLT values (extended from {len(BLTs_cells)} cells)')
-                print(f'    Range: [{BLTs.min():.3e}, {BLTs.max():.3e}]')
-            else:
-                print('  WARNING: delta (BLT) not found in wvars')
+            # Extract wvars data into dict format for backward compatibility
+            wvars_cc = tecplot_data.wvars.cell_centered
+            wall_data = {
+                'x_cell': wvars_cc.x,  # n_x-1 cell-centered x values
+                'y_cell': wvars_cc.y,
+                'z_cell': wvars_cc.z,
+            }
+            
+            # Add all cell-centered variables
+            for varname, vardata in wvars_cc.variables.items():
+                wall_data[varname] = vardata
+            
+            print(f'  ✓ Loaded tecplot_data: {len(wvars_cc.variables)} wvars variables')
+            print(f'    Wall data has {len(wall_data)} entries: {sorted(wall_data.keys())}')
+            
+            # Generate wall variable plots
+            print('  Generating wall variable plots...')
+            results.wall_quantities.figures = plot_wall_variables(wall_data)
+            
+            # Compute statistics
+            print('  Computing wall statistics...')
+            wall_stats = compute_wall_statistics(wall_data)
+            
+            # Store statistics in results
+            from data_structures import StatisticsSummary
+            for varname, stats_dict in wall_stats.items():
+                results.wall_quantities.statistics[varname] = StatisticsSummary(
+                    min=stats_dict['min'],
+                    max=stats_dict['max'],
+                    mean=stats_dict['mean'],
+                    location_of_max=stats_dict['max_location'],
+                )
+            
+            results.wall_quantities.n_points = wall_data['x_cell'].shape[0]
+            
+            # Extract boundary layer thickness (BLT/delta) from wvars
+            print('  Extracting boundary layer thickness from wvars...')
+            try:
+                n_x = results.grid_generation.flowwise_points
+                if 'boundary_layer_thickness' in wvars_cc.variables:
+                    BLTs = wvars_cc.variables['boundary_layer_thickness']
+                    print(f'  ✓ Extracted {len(BLTs)} BLT values')
+                    print(f'    Range: [{BLTs.min():.3e}, {BLTs.max():.3e}]')
+                elif 'delta' in wall_data:
+                    BLTs = wall_data['delta']
+                    print(f'  ✓ Extracted {len(BLTs)} BLT values from delta')
+                    print(f'    Range: [{BLTs.min():.3e}, {BLTs.max():.3e}]')
+                else:
+                    print('  WARNING: BLT/delta not found in wvars')
+                    BLTs = None
+            except Exception as e:
+                print(f'  WARNING: could not extract BLT: {e}')
                 BLTs = None
-        
-        except Exception as e:
-            print(f'  WARNING: could not extract BLT: {e}')
-            BLTs = None
-        
-        # ──────────────────────────────────────────────────────────────────────
-        # NEW: Read FVS inner domain and count boundary layer nodes
-        # ──────────────────────────────────────────────────────────────────────
-        
-        print('  Reading FVS inner domain data...')
-        try:
-            fvs_path = config.resolve_file_path('fvs_path')
-            n_x = results.grid_generation.flowwise_points
-            n_y = results.grid_generation.inner_layers
             
-            # Get layer information from seed values (if available)
-            inner_layers = seed_values.get('inner_layers')
-            outer_layers = seed_values.get('outer_layers')
-            
-            if fvs_path.exists() and n_x and n_y and BLTs is not None:
-                # Read and organize FVS data with layer information if available
-                fvs_reader = FVSInnerDomainReader(
-                    fvs_path,
-                    inner_layers=inner_layers,
-                    outer_layers=outer_layers
-                )
-                fvs_data = fvs_reader.read_and_organize(n_x=n_x, n_y=n_y)
-                
-                # Count nodes in boundary layer
-                print('  Counting nodes in boundary layer...')
+            # Use cell-centered data from tecplot to count BL cells
+            if tecplot_data.fvs.cell_centered.x.size > 0 and BLTs is not None:
+                print('  Counting cells in boundary layer...')
+                try:
+                    # CRITICAL FIX: wvars is stored in REVERSE flowwise order compared to fvs
+                    # BLTs[0] corresponds to the last x-position in fvs, not the first
+                    # Reverse BLTs to align with fvs flowwise ordering
+                    BLTs_aligned = np.flip(BLTs)
+                    print(f'  ℹ Reversed BLTs from reverse order to match FVS orientation')
+                    print(f'    After reverse - Range: [{BLTs_aligned.min():.3e}, {BLTs_aligned.max():.3e}]')
+                    
+                    bl_cell_counts = count_cells_in_BL(
+                        x_cc=tecplot_data.fvs.cell_centered.x,
+                        y_cc=tecplot_data.fvs.cell_centered.y,
+                        BLTs=BLTs_aligned
+                    )
 
-                # print(fvs_data['distance_from_wall'])
-                # print(BLTs)
-                # print(n_x)
-
-                bl_node_counts = count_nodes_in_BL(
-                    distance_from_wall=fvs_data['distance_from_wall'],
-                    BLTs=BLTs,
-                    n_x=n_x
-                )
+                    print(bl_cell_counts)                    
+                    # Store in results
+                    results.wall_quantities.bl_node_counts = bl_cell_counts
+                    if tecplot_data.fvs.nodal.x.ndim == 2:
+                        results.wall_quantities.wall_x_coords = tecplot_data.fvs.nodal.x[:, 0]
+                    
+                    # Re-generate wall variable plots to include BL cell count
+                    wall_data['bl_node_counts'] = bl_cell_counts
+                    print('  Re-generating wall variable plots with BL data...')
+                    results.wall_quantities.figures = plot_wall_variables(wall_data)
+                    print('  ✓ BL node counts computed and integrated')
                 
-                # Store in results
-                results.wall_quantities.bl_node_counts = bl_node_counts
-                results.wall_quantities.wall_x_coords = fvs_data['x_grid'][:, 0]
-                
-                # Add to wall_data for plotting
-                # Extend x_cell from (n_x-1) to n_x to match bl_node_counts (node-based)
-                n_wall_cells = len(wall_data['x_cell'])  # Should be n_x - 1
-                n_wall_nodes = n_x
-                
-                x_cell_extended = np.append(wall_data['x_cell'], wall_data['x_cell'][-1])
-                wall_data['x_cell'] = x_cell_extended
-                
-                # Extend ALL cell-centered variables from (n_x-1) to n_x values
-                # These include: p, t, qw, tauw, yplus, delta, disp, momt, etc.
-                for varname in wall_data.keys():
-                    if varname != 'x_cell' and isinstance(wall_data[varname], np.ndarray):
-                        if len(wall_data[varname]) == n_wall_cells:
-                            # Extend by repeating last value
-                            wall_data[varname] = np.append(wall_data[varname], wall_data[varname][-1])
-                
-                # Add bl_node_counts (already n_x values)
-                wall_data['bl_node_counts'] = bl_node_counts
-                
-                # Re-generate wall variable plots to include BL node count
-                print('  Re-generating wall variable plots with BL data...')
-                results.wall_quantities.figures = plot_wall_variables(wall_data)
+                except Exception as e:
+                    print(f'  WARNING: could not count BL cells: {e}')
             else:
-                missing = []
-                if not fvs_path.exists():
-                    missing.append('fvs_path')
-                if not n_x or not n_y:
-                    missing.append('flowwise_points/shock_to_body_points')
-                if BLTs is None:
-                    missing.append('BLT data')
-                print(f'  WARNING: skipping BL node count: missing {", ".join(missing)}')
-        
-        except Exception as e:
-            print(f'  WARNING: could not read FVS data or count BL nodes: {e}')
+                print('  (No cell-centered data available for BL cell counting)')
+        else:
+            print('  WARNING: tecplot_reader not initialized (skipping tecplot data read)')
+            tecplot_data = None
     
     except Exception as e:
-        print(f'  WARNING: could not read wall variables: {e}')
+        print(f'  WARNING: could not read tecplot data: {e}')
+        tecplot_data = None
     
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 4: Generate field contour plots
@@ -398,10 +379,18 @@ def main():
                 if plots_config:
                     png_results = runner.generate_plots(plots_config)
                     
-                    # Extract field statistics
-                    print('  Extracting field statistics...')
-                    stats_extractor = FieldStatsExtractor(fvs_path)
-                    field_stats = stats_extractor.extract_field_statistics()
+                    # Extract field statistics from tecplot data if available
+                    field_stats = {}
+                    if tecplot_data and tecplot_data.fvs and tecplot_data.fvs.cell_centered:
+                        # Compute basic statistics for each cell-centered variable
+                        for varname, var_data in tecplot_data.fvs.cell_centered.variables.items():
+                            if var_data.size > 0:
+                                field_stats[varname] = {
+                                    'min': float(np.min(var_data)),
+                                    'max': float(np.max(var_data)),
+                                    'mean': float(np.mean(var_data)),
+                                    'std': float(np.std(var_data)),
+                                }
                     
                     # Create FieldContourPlot objects
                     for config_item in plots_config:
@@ -515,38 +504,17 @@ def main():
         print(f"  Make sure wkhtmltopdf is installed from: https://wkhtmltopdf.org/download.html")
     
     # ══════════════════════════════════════════════════════════════════════════
-    # STEP 9: Export FVS grids to Excel
+    # STEP 9: Export tecplot data to Excel (using unified reader)
     # ══════════════════════════════════════════════════════════════════════════
     
-    print('Exporting FVS grids to Excel...')
+    print('Exporting tecplot data to Excel...')
     try:
-        if fvs_grids:
-            case_seed_path = config.resolve_file_path('case_seed_path')
-            fvs_path = config.resolve_file_path('fvs_path')
-            
-            # Extract cell-centered flowfield variables
-            cell_variables = {}
-            if fvs_path.exists() and case_seed_path.exists():
-                tecplot_reader = TecplotGridReader(fvs_path, case_seed_path, verbose=False)
-                cell_variables = tecplot_reader.read_cell_centered_variables()
-                if cell_variables:
-                    print(f'  Extracted {len(cell_variables)} cell-centered variables: {", ".join(sorted(cell_variables.keys()))}')
-                else:
-                    print('  No cell-centered variables found or extraction failed')
-            else:
-                print('  Skipping cell-centered variable extraction (fvs_path or case_seed_path missing)')
-            
-            exporter = TecplotExcelExporter(processed_dir, verbose=False)
-            success = exporter.export_grids(fvs_grids, case_seed_path, cell_variables=cell_variables if cell_variables else None)
-            if success:
-                if cell_variables:
-                    print(f'  Excel export successful: fvs_grids.xlsx (coordinates + {len(cell_variables)} field variables)')
-                else:
-                    print(f'  Excel export successful: fvs_grids.xlsx (coordinates only)')
-            else:
-                print('  WARNING: Excel export failed (see log above)')
+        if tecplot_data is not None and tecplot_reader is not None:
+            print('  Exporting via UnifiedTecplotReader.export_to_excel()...')
+            excel_path = tecplot_reader.export_to_excel(tecplot_data, processed_dir)
+            print(f'  ✓ Excel export successful: {excel_path.name}')
         else:
-            print('  Skipping Excel export (no FVS grids available)')
+            print('  WARNING: tecplot_data not available for Excel export')
     except Exception as e:
         print(f'  WARNING: Excel export error: {e}')
     
