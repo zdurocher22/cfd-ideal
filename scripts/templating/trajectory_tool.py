@@ -15,7 +15,7 @@ v = df['v'].values
 # Create new uniformly spaced time array
 t_min = t.min()
 t_max = t.max()
-dt_new = 5  # Hardcoded time spacing (seconds)
+dt_new = 1  # Hardcoded time spacing (seconds)
 t_new = np.arange(t_min, t_max, dt_new)
 
 # Linear interpolation

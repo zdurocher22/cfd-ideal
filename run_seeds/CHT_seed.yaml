@@ -1,6 +1,6 @@
 case:
   description: "RAM-C at M=23.9, 30km altitude"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\conjugate_heat_transfer\\static_85km"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\5sp\\firstrun"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -22,18 +22,17 @@ grid_sizing:
   shock_offset_out_x: 0.06
   shock_x_y_scale: 8
   shock_offset_in_x_factor: 0.4
-  shock_spacing_start: 0.0005
-  nose_spacing_wall: 0.0001
-  outer_dim: 15
-  inner_dim: 20
-  lengthwise_dim: 80
+  shock_spacing_start: 0.00025
+  nose_spacing_wall: 0.0005
+  outer_dim: 40
+  inner_dim: 60
+  lengthwise_dim: 320
   extrusion_angle_deg: 6.0
   first_cell_height_method: "user_given"
-  user_first_cell_height_m: 0.00002
-
+  user_first_cell_height_m: 0.00001
 physics:
   ivisc: 1                    # 0=inviscid, 1=viscous
-  ivib: 2                     # 0=off
+  ivib: 3                     # 0=off
   ichem: 0                    # 0=off
   itrb: 0                     # 0=laminar
   ivmod: 1                    # 1=Blottner
@@ -43,13 +42,13 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\conjugate_heat_transfer\\static_85km"  # for shock shaping
+  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\conjugate_heat_transfer\\sandbox\\1_fixed_shock_location\\double"  # for shock shaping
   
   important:
     nstop: 20000
-    impl: 2                   # FMDP
+    impl: 1                   # DPLR
     ibase: 0                  # Steger-Warming
-    idiss_g: 0                # No artificial dissipation
+    idiss_g: -1                # Ducros switch is -1
     iorder: 2                 # 2nd order
     iuem: 3                   # MUSCL variant
     kbl: 15                    # BL cells

@@ -33,7 +33,7 @@ def plot_convergence_residuals(
     with np.errstate(invalid='ignore'):
         logres = np.log10(np.where(residuals > 0, residuals, np.nan))
     
-    ax1.plot(iterations, logres, label='log10(residual)', color='tab:blue', lw=1.5)
+    ax1.plot(iterations, logres, label='log10(residual)', color='tab:blue', marker='o', markersize=3, linestyle='none')
     ax1.set_xlabel('Iteration')
     ax1.set_ylabel('log10(residual)', color='tab:blue')
     ax1.tick_params(axis='y', labelcolor='tab:blue')
@@ -44,7 +44,7 @@ def plot_convergence_residuals(
         ax2 = ax1.twinx()
         with np.errstate(invalid='ignore'):
             logcfl = np.log10(np.where(cfl > 0, cfl, np.nan))
-        ax2.plot(iterations, logcfl, label='log10(CFL)', color='tab:orange', lw=1.5)
+        ax2.plot(iterations, logcfl, label='log10(CFL)', color='tab:orange', marker='s', markersize=3, linestyle='none')
         ax2.set_ylabel('log10(CFL)', color='tab:orange')
         ax2.tick_params(axis='y', labelcolor='tab:orange')
         
@@ -85,7 +85,7 @@ def plot_integrated_forces(
     
     for axis, data in sorted(forces.items()):
         ax.plot(iterations, data, label=f'wallf-{axis}',
-               color=color_map.get(axis, 'tab:gray'), lw=1.5)
+               color=color_map.get(axis, 'tab:gray'), marker='o', markersize=3, linestyle='none')
     
     ax.set_xlabel('Iteration')
     ax.set_ylabel('Integrated Force')
@@ -121,7 +121,7 @@ def plot_integrated_moments(
     
     for axis, data in sorted(moments.items()):
         ax.plot(iterations, data, label=f'wallm-{axis}',
-               color=color_map.get(axis, 'tab:gray'), lw=1.5)
+               color=color_map.get(axis, 'tab:gray'), marker='o', markersize=3, linestyle='none')
     
     ax.set_xlabel('Iteration')
     ax.set_ylabel('Integrated Moment')

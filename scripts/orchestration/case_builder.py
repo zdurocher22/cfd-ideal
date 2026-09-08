@@ -8,6 +8,9 @@ import shutil
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
+import matplotlib.pyplot as plt
+import numpy as np
+
 from models.case_seed import CaseSeed
 from gridgen.shock.extractor import MachIsosurfaceExtractor
 from gridgen.shock.curve_2d import ShockCurve2DExtractor
@@ -242,13 +245,68 @@ class CaseBuilder:
         
         # Create smooth curve
         smooth_result = curve_extractor.create_smooth_curve(
-            num_points=200
+            num_points=500
         )
         
         # Save
         shock_curve_path = smooth_result.save_csv(self.grid_dir / "shock_curve_2d.csv")
         
+        # Plot raw and smoothed curves
+        self._plot_shock_curves(x_raw, y_raw, smooth_result, self.grid_dir)
+        
         print(f"  ✓ Shock extraction complete")
+
+    def _plot_shock_curves(self, x_raw, y_raw, smooth_result, output_dir):
+        """
+        Plot raw shock curve (points) and smoothed curve (line) overlaid.
+        
+        Parameters
+        ----------
+        x_raw : array-like
+            Raw shock x coordinates
+        y_raw : array-like
+            Raw shock y coordinates
+        smooth_result : SmoothedShockCurve
+            Smooth curve result with x_smooth and y_smooth attributes
+        output_dir : Path
+            Directory to save plot
+        """
+        try:
+            fig, ax = plt.subplots(figsize=(10, 6))
+            
+            # Plot raw shock curve as points (no line)
+            ax.plot(x_raw, y_raw, 'o', markersize=4, label='Raw shock', alpha=0.6)
+            
+            # Plot smoothed curve as line (no markers)
+            ax.plot(smooth_result.x_smooth, smooth_result.y_smooth, '-', linewidth=2, label='Smoothed shock')
+            
+            # Add fit coefficients to plot text
+            textstr = f'Fit: $y = a_0 x + a_1(x-x_0)^{{1/2}} + a_2(x-x_0)^{{1/3}} + a_3(x-x_0)^{{1/4}} + a_4(x-x_0)^{{1/5}}$\n'
+            textstr += f'$a_0$ = {smooth_result.a0:.3e}\n'
+            textstr += f'$a_1$ = {smooth_result.a1:.3e}\n'
+            textstr += f'$a_2$ = {smooth_result.a2:.3e}\n'
+            textstr += f'$a_3$ = {smooth_result.a3:.3e}\n'
+            textstr += f'$a_4$ = {smooth_result.a4:.3e}\n'
+            textstr += f'RMS error = {smooth_result.rms_error:.3e}'
+            ax.text(0.98, 0.02, textstr, transform=ax.transAxes, fontsize=9,
+                   verticalalignment='bottom', horizontalalignment='right',
+                   bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
+            
+            ax.set_xlabel('x (m)', fontsize=11)
+            ax.set_ylabel('y (m)', fontsize=11)
+            ax.set_title('Shock Curve: Raw vs Smoothed', fontsize=12, fontweight='bold')
+            ax.grid(True, alpha=0.3)
+            ax.legend(fontsize=10)
+            
+            plot_path = output_dir / 'shock_curve_comparison.png'
+            output_dir.mkdir(parents=True, exist_ok=True)
+            fig.savefig(str(plot_path), dpi=150, bbox_inches='tight')
+            plt.close(fig)
+            
+            print(f"  ✓ Shock curve plot saved: {plot_path.name}")
+        
+        except Exception as e:
+            print(f"  ⚠ Could not create shock curve plot: {e}")
     
     def _estimate_grid_sizing(self):
         """Save first-cell height from configuration"""

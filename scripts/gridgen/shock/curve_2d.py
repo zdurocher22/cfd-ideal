@@ -28,8 +28,11 @@ class SmoothedShockCurve:
     x_smooth: np.ndarray   # Fitted x coordinates (evaluation points)
     y_smooth: np.ndarray   # Fitted y coordinates (evaluation points)
     x0: float              # Shock nose x-position
-    a1: float              # Coefficient for √(x-x₀)
-    a2: float              # Coefficient for ∛(x-x₀)
+    a0: float              # Coefficient for x (linear term)
+    a1: float              # Coefficient for (x-x₀)^(1/2)
+    a2: float              # Coefficient for (x-x₀)^(1/3)
+    a3: float              # Coefficient for (x-x₀)^(1/4)
+    a4: float              # Coefficient for (x-x₀)^(1/5)
     rms_error: float       # RMS fitting error
     
     def to_dataframe(self) -> pd.DataFrame:
@@ -49,7 +52,7 @@ class ShockCurve2DExtractor:
     Extract 2D shock curve (at z=0) from 3D Tecplot isosurface using
     truncated algebraic series fitting.
     
-    Shock equation: y(x) = a₁√(x-x₀) + a₂∛(x-x₀)
+    Shock equation: y(x) = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(1/4) + a₄(x-x₀)^(1/5)
     
     Usage:
     ------
@@ -158,9 +161,9 @@ class ShockCurve2DExtractor:
         
         return self.x_raw, self.y_raw
     
-    def _fit_shock_series(self, x: np.ndarray, y: np.ndarray) -> Tuple[float, float, float, float]:
+    def _fit_shock_series(self, x: np.ndarray, y: np.ndarray) -> Tuple[float, float, float, float, float, float, float]:
         """
-        Fit shock equation: y = a₁√(x-x₀) + a₂∛(x-x₀)
+        Fit shock equation: y = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(1/4) + a₄(x-x₀)^(1/5)
         
         Parameters
         ----------
@@ -171,10 +174,16 @@ class ShockCurve2DExtractor:
         -------
         x0 : float
             Shock nose position (= min(x))
+        a0 : float
+            Coefficient for x (linear term)
         a1 : float
-            Coefficient for √(x-x₀)
+            Coefficient for (x-x₀)^(1/2)
         a2 : float
-            Coefficient for ∛(x-x₀)
+            Coefficient for (x-x₀)^(1/3)
+        a3 : float
+            Coefficient for (x-x₀)^(1/4)
+        a4 : float
+            Coefficient for (x-x₀)^(1/5)
         rms_error : float
             RMS fitting error
         """
@@ -186,29 +195,35 @@ class ShockCurve2DExtractor:
             print(f"\n--- Fitting Shock Series ---")
             print(f"  Shock nose position x₀: {x0:.6f}")
         
-        # Build design matrix: [√(x-x₀), ∛(x-x₀)]
+        # Build design matrix: [x, (x-x₀)^(1/2), (x-x₀)^(1/3), (x-x₀)^(1/4), (x-x₀)^(1/5)]
         A = np.column_stack([
-            np.sqrt(dx),           # a₁ coefficient
-            np.cbrt(dx)            # a₂ coefficient
+            x,                     # a₀ coefficient (linear term)
+            np.power(dx, 1/2),     # a₁ coefficient
+            np.power(dx, 1/3),     # a₂ coefficient
+            np.power(dx, 1/4),     # a₃ coefficient
+            np.power(dx, 1/5)      # a₄ coefficient
         ])
         
         # Solve least-squares: min ||A*coeff - y||²
         coeff, residuals, rank, s = np.linalg.lstsq(A, y, rcond=None)
-        a1, a2 = coeff
+        a0, a1, a2, a3, a4 = coeff
         
         # Calculate RMS error
-        y_fit = a1 * np.sqrt(dx) + a2 * np.cbrt(dx)
+        y_fit = a0 * x + a1 * np.power(dx, 1/2) + a2 * np.power(dx, 1/3) + a3 * np.power(dx, 1/4) + a4 * np.power(dx, 1/5)
         rms_error = np.sqrt(np.mean((y - y_fit)**2))
         
         if self.verbose:
             print(f"  Fitted coefficients:")
-            print(f"    a₁ (√ term): {a1:.6e}")
-            print(f"    a₂ (∛ term): {a2:.6e}")
+            print(f"    a₀ (linear term): {a0:.6e}")
+            print(f"    a₁ (^(1/2) term): {a1:.6e}")
+            print(f"    a₂ (^(1/3) term): {a2:.6e}")
+            print(f"    a₃ (^(1/4) term): {a3:.6e}")
+            print(f"    a₄ (^(1/5) term): {a4:.6e}")
             print(f"  RMS fitting error: {rms_error:.6e}")
         
-        return x0, a1, a2, rms_error
+        return x0, a0, a1, a2, a3, a4, rms_error
     
-    def _evaluate_shock(self, x: np.ndarray, x0: float, a1: float, a2: float) -> np.ndarray:
+    def _evaluate_shock(self, x: np.ndarray, x0: float, a0: float, a1: float, a2: float, a3: float, a4: float) -> np.ndarray:
         """
         Evaluate shock equation at given x points.
         
@@ -218,10 +233,16 @@ class ShockCurve2DExtractor:
             Evaluation points
         x0 : float
             Shock nose position
+        a0 : float
+            Coefficient for x (linear term)
         a1 : float
-            Coefficient for √(x-x₀)
+            Coefficient for (x-x₀)^(1/2)
         a2 : float
-            Coefficient for ∛(x-x₀)
+            Coefficient for (x-x₀)^(1/3)
+        a3 : float
+            Coefficient for (x-x₀)^(1/4)
+        a4 : float
+            Coefficient for (x-x₀)^(1/5)
         
         Returns
         -------
@@ -229,7 +250,7 @@ class ShockCurve2DExtractor:
             Shock ordinates at x
         """
         dx = x - x0
-        y = a1 * np.sqrt(dx) + a2 * np.cbrt(dx)
+        y = a0 * x + a1 * np.power(dx, 1/2) + a2 * np.power(dx, 1/3) + a3 * np.power(dx, 1/4) + a4 * np.power(dx, 1/5)
         return y
     
     def create_smooth_curve(self, num_points: int = 200) -> SmoothedShockCurve:
@@ -256,7 +277,7 @@ class ShockCurve2DExtractor:
             self.extract_raw()
         
         # Fit shock series
-        x0, a1, a2, rms_error = self._fit_shock_series(self.x_raw, self.y_raw)
+        x0, a0, a1, a2, a3, a4, rms_error = self._fit_shock_series(self.x_raw, self.y_raw)
         
         # Sample num_points from fitted curve
         if self.x_power == 1.0:
@@ -271,7 +292,7 @@ class ShockCurve2DExtractor:
                 print(f"  Non-uniform x sampling: power = {self.x_power}")
         
         # Evaluate shock at sampled points
-        y_eval = self._evaluate_shock(x_eval, x0, a1, a2)
+        y_eval = self._evaluate_shock(x_eval, x0, a0, a1, a2, a3, a4)
         
         # Ensure first point is at y=0 (shock nose)
         y_eval[0] = 0.0
@@ -288,8 +309,11 @@ class ShockCurve2DExtractor:
             x_smooth=x_eval,
             y_smooth=y_eval,
             x0=x0,
+            a0=a0,
             a1=a1,
             a2=a2,
+            a3=a3,
+            a4=a4,
             rms_error=rms_error,
         )
     

@@ -1004,17 +1004,21 @@ class UnifiedTecplotReader:
             # Create nodal data
             nodal = NodalData(x=x_coords, y=y_coords, z=z_coords)
             
-            # For wvars (1D wall data): there are N=160 nodes and E=79 cells
-            # Cell-centered variables are defined at cell centers (79 values each)
-            # For wall geometry: collapse the 160 node values to 79 cell-center positions
-            # (Average each pair of adjacent nodes, or just take midpoint indices)
-            n_cells = len(x_coords) // 2  # 160 / 2 = 80 pairs, but 79 cells
-            # Use every other starting from index 0, then add one more to get 79-80 points
-            # Actually: wvars has 160 nodes (80 in each z-layer), 79 cells
-            # Simplest: just take first 79 node x values as cell positions
-            cell_x = x_coords[:79]
-            cell_y = y_coords[:79]
-            cell_z = z_coords[:79]
+            # For wvars (1D wall data): use actual cell count from header metadata
+            # wvars has N nodal points (e.g., 640 for 320 flowwise × 2 z-layers)
+            # and E cell-centered values (e.g., 319 for 320 flowwise - 1)
+            # Use cell centers computed by averaging adjacent nodal pairs
+            n_cells = header_meta.get('E')
+            
+            if n_cells is None or n_cells <= 0:
+                self.logger.warning(f'Invalid cell count from header: E={n_cells}, falling back to N-1')
+                n_cells = len(x_coords) - 1
+            
+            # Compute cell center coordinates by averaging adjacent nodal pairs
+            # For 640 nodes → 319 cell centers (average nodes 0-1, 2-3, etc.)
+            cell_x = np.array([(x_coords[i] + x_coords[i+1]) / 2.0 for i in range(min(n_cells, len(x_coords)-1))])
+            cell_y = np.array([(y_coords[i] + y_coords[i+1]) / 2.0 for i in range(min(n_cells, len(y_coords)-1))])
+            cell_z = np.array([(z_coords[i] + z_coords[i+1]) / 2.0 for i in range(min(n_cells, len(z_coords)-1))])
             
             # Extract cell-centered variables (all except x, y, z)
             cell_vars = {k: v for k, v in data_dict.items() if k not in ['x', 'y', 'z']}
