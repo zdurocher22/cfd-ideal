@@ -31,8 +31,10 @@ class SmoothedShockCurve:
     a0: float              # Coefficient for x (linear term)
     a1: float              # Coefficient for (x-x₀)^(1/2)
     a2: float              # Coefficient for (x-x₀)^(1/3)
-    a3: float              # Coefficient for (x-x₀)^(1/4)
-    a4: float              # Coefficient for (x-x₀)^(1/5)
+    a3: float              # Coefficient for (x-x₀)^(2/3)
+    a4: float              # Coefficient for (x-x₀)^(3/4)
+    a5: float              # Coefficient for (x-x₀)^(1/4)
+    a6: float              # Coefficient for (x-x₀)^(1/5)
     rms_error: float       # RMS fitting error
     
     def to_dataframe(self) -> pd.DataFrame:
@@ -52,7 +54,7 @@ class ShockCurve2DExtractor:
     Extract 2D shock curve (at z=0) from 3D Tecplot isosurface using
     truncated algebraic series fitting.
     
-    Shock equation: y(x) = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(1/4) + a₄(x-x₀)^(1/5)
+    Shock equation: y(x) = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(2/3) + a₄(x-x₀)^(3/4) + a₅(x-x₀)^(1/4) + a₆(x-x₀)^(1/5)
     
     Usage:
     ------
@@ -161,9 +163,11 @@ class ShockCurve2DExtractor:
         
         return self.x_raw, self.y_raw
     
-    def _fit_shock_series(self, x: np.ndarray, y: np.ndarray) -> Tuple[float, float, float, float, float, float, float]:
+    def _fit_shock_series(self, x: np.ndarray, y: np.ndarray) -> Tuple[float, float, float, float, float, float, float, float, float]:
         """
-        Fit shock equation: y = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(1/4) + a₄(x-x₀)^(1/5)
+        Fit shock equation using weighted least-squares: y = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(2/3) + a₄(x-x₀)^(3/4) + a₅(x-x₀)^(1/4) + a₆(x-x₀)^(1/5)
+        
+        Weights increase toward the shock nose (blunt leading edge) to prioritize fit accuracy near x₀.
         
         Parameters
         ----------
@@ -181,35 +185,61 @@ class ShockCurve2DExtractor:
         a2 : float
             Coefficient for (x-x₀)^(1/3)
         a3 : float
-            Coefficient for (x-x₀)^(1/4)
+            Coefficient for (x-x₀)^(2/3)
         a4 : float
+            Coefficient for (x-x₀)^(3/4)
+        a5 : float
+            Coefficient for (x-x₀)^(1/4)
+        a6 : float
             Coefficient for (x-x₀)^(1/5)
         rms_error : float
-            RMS fitting error
+            RMS fitting error (unweighted)
         """
         # Set x₀ to minimum x
         x0 = np.min(x)
         dx = x - x0
         
         if self.verbose:
-            print(f"\n--- Fitting Shock Series ---")
+            print(f"\n--- Fitting Shock Series (Weighted) ---")
             print(f"  Shock nose position x₀: {x0:.6f}")
         
-        # Build design matrix: [x, (x-x₀)^(1/2), (x-x₀)^(1/3), (x-x₀)^(1/4), (x-x₀)^(1/5)]
+        # Compute weights: higher weight near shock nose (smaller dx)
+        # Weight function: w(x) = 1 / (1 + distance_normalized)
+        # This gives w ≈ 1 near nose and w → 0 as we move downstream
+        dx_max = np.max(dx)
+        if dx_max > 0:
+            distance_normalized = dx / dx_max
+            weights = 1.0 / (1.0 + distance_normalized)
+        else:
+            weights = np.ones_like(dx)
+        
+        # Normalize weights to have mean = 1 (preserves scale)
+        weights = weights / np.mean(weights)
+        
+        if self.verbose:
+            print(f"  Weight range: {weights.min():.4f} to {weights.max():.4f}")
+        
+        # Build design matrix: [x, (x-x₀)^(1/2), (x-x₀)^(1/3), (x-x₀)^(2/3), (x-x₀)^(3/4), (x-x₀)^(1/4), (x-x₀)^(1/5)]
         A = np.column_stack([
             x,                     # a₀ coefficient (linear term)
             np.power(dx, 1/2),     # a₁ coefficient
             np.power(dx, 1/3),     # a₂ coefficient
-            np.power(dx, 1/4),     # a₃ coefficient
-            np.power(dx, 1/5)      # a₄ coefficient
+            np.power(dx, 2/3),     # a₃ coefficient
+            np.power(dx, 3/4),     # a₄ coefficient
+            np.power(dx, 1/4),     # a₅ coefficient
+            np.power(dx, 1/5)      # a₆ coefficient
         ])
         
-        # Solve least-squares: min ||A*coeff - y||²
-        coeff, residuals, rank, s = np.linalg.lstsq(A, y, rcond=None)
-        a0, a1, a2, a3, a4 = coeff
+        # Apply weights to design matrix and response
+        A_weighted = A * np.sqrt(weights)[:, np.newaxis]
+        y_weighted = y * np.sqrt(weights)
         
-        # Calculate RMS error
-        y_fit = a0 * x + a1 * np.power(dx, 1/2) + a2 * np.power(dx, 1/3) + a3 * np.power(dx, 1/4) + a4 * np.power(dx, 1/5)
+        # Solve weighted least-squares: min ||A_weighted*coeff - y_weighted||²
+        coeff, residuals, rank, s = np.linalg.lstsq(A_weighted, y_weighted, rcond=None)
+        a0, a1, a2, a3, a4, a5, a6 = coeff
+        
+        # Calculate RMS error (unweighted, for reference)
+        y_fit = a0 * x + a1 * np.power(dx, 1/2) + a2 * np.power(dx, 1/3) + a3 * np.power(dx, 2/3) + a4 * np.power(dx, 3/4) + a5 * np.power(dx, 1/4) + a6 * np.power(dx, 1/5)
         rms_error = np.sqrt(np.mean((y - y_fit)**2))
         
         if self.verbose:
@@ -217,13 +247,15 @@ class ShockCurve2DExtractor:
             print(f"    a₀ (linear term): {a0:.6e}")
             print(f"    a₁ (^(1/2) term): {a1:.6e}")
             print(f"    a₂ (^(1/3) term): {a2:.6e}")
-            print(f"    a₃ (^(1/4) term): {a3:.6e}")
-            print(f"    a₄ (^(1/5) term): {a4:.6e}")
+            print(f"    a₃ (^(2/3) term): {a3:.6e}")
+            print(f"    a₄ (^(3/4) term): {a4:.6e}")
+            print(f"    a₅ (^(1/4) term): {a5:.6e}")
+            print(f"    a₆ (^(1/5) term): {a6:.6e}")
             print(f"  RMS fitting error: {rms_error:.6e}")
         
-        return x0, a0, a1, a2, a3, a4, rms_error
+        return x0, a0, a1, a2, a3, a4, a5, a6, rms_error
     
-    def _evaluate_shock(self, x: np.ndarray, x0: float, a0: float, a1: float, a2: float, a3: float, a4: float) -> np.ndarray:
+    def _evaluate_shock(self, x: np.ndarray, x0: float, a0: float, a1: float, a2: float, a3: float, a4: float, a5: float, a6: float) -> np.ndarray:
         """
         Evaluate shock equation at given x points.
         
@@ -240,8 +272,12 @@ class ShockCurve2DExtractor:
         a2 : float
             Coefficient for (x-x₀)^(1/3)
         a3 : float
-            Coefficient for (x-x₀)^(1/4)
+            Coefficient for (x-x₀)^(2/3)
         a4 : float
+            Coefficient for (x-x₀)^(3/4)
+        a5 : float
+            Coefficient for (x-x₀)^(1/4)
+        a6 : float
             Coefficient for (x-x₀)^(1/5)
         
         Returns
@@ -250,7 +286,7 @@ class ShockCurve2DExtractor:
             Shock ordinates at x
         """
         dx = x - x0
-        y = a0 * x + a1 * np.power(dx, 1/2) + a2 * np.power(dx, 1/3) + a3 * np.power(dx, 1/4) + a4 * np.power(dx, 1/5)
+        y = a0 * x + a1 * np.power(dx, 1/2) + a2 * np.power(dx, 1/3) + a3 * np.power(dx, 2/3) + a4 * np.power(dx, 3/4) + a5 * np.power(dx, 1/4) + a6 * np.power(dx, 1/5)
         return y
     
     def create_smooth_curve(self, num_points: int = 200) -> SmoothedShockCurve:
@@ -259,7 +295,7 @@ class ShockCurve2DExtractor:
         
         Workflow:
             1. Extract raw data
-            2. Fit shock equation: y = a₁√(x-x₀) + a₂∛(x-x₀)
+            2. Fit shock equation: y = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(2/3) + a₄(x-x₀)^(3/4) + a₅(x-x₀)^(1/4) + a₆(x-x₀)^(1/5)
             3. Sample num_points from fitted curve
             4. Extend to domain boundaries
         
@@ -277,7 +313,7 @@ class ShockCurve2DExtractor:
             self.extract_raw()
         
         # Fit shock series
-        x0, a0, a1, a2, a3, a4, rms_error = self._fit_shock_series(self.x_raw, self.y_raw)
+        x0, a0, a1, a2, a3, a4, a5, a6, rms_error = self._fit_shock_series(self.x_raw, self.y_raw)
         
         # Sample num_points from fitted curve
         if self.x_power == 1.0:
@@ -292,7 +328,7 @@ class ShockCurve2DExtractor:
                 print(f"  Non-uniform x sampling: power = {self.x_power}")
         
         # Evaluate shock at sampled points
-        y_eval = self._evaluate_shock(x_eval, x0, a0, a1, a2, a3, a4)
+        y_eval = self._evaluate_shock(x_eval, x0, a0, a1, a2, a3, a4, a5, a6)
         
         # Ensure first point is at y=0 (shock nose)
         y_eval[0] = 0.0
@@ -314,13 +350,15 @@ class ShockCurve2DExtractor:
             a2=a2,
             a3=a3,
             a4=a4,
+            a5=a5,
+            a6=a6,
             rms_error=rms_error,
         )
     
     def plot_comparison(self, smooth_result: SmoothedShockCurve,
                        figsize: Tuple[float, float] = (12, 6)):
         """
-        Plot raw vs fitted shock curves.
+        Plot raw vs fitted shock curves with fitted equation in legend.
         
         Parameters
         ----------
@@ -333,18 +371,38 @@ class ShockCurve2DExtractor:
         
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=figsize)
         
+        # Build equation string for legend
+        eq_parts = []
+        if smooth_result.a0 > 1e-10:
+            eq_parts.append(f"a₀·x")
+        if smooth_result.a1 > 1e-10:
+            eq_parts.append(f"a₁·(x-x₀)^(1/2)")
+        if smooth_result.a2 > 1e-10:
+            eq_parts.append(f"a₂·(x-x₀)^(1/3)")
+        if smooth_result.a3 > 1e-10:
+            eq_parts.append(f"a₃·(x-x₀)^(2/3)")
+        if smooth_result.a4 > 1e-10:
+            eq_parts.append(f"a₄·(x-x₀)^(3/4)")
+        if smooth_result.a5 > 1e-10:
+            eq_parts.append(f"a₅·(x-x₀)^(1/4)")
+        if smooth_result.a6 > 1e-10:
+            eq_parts.append(f"a₆·(x-x₀)^(1/5)")
+        
+        equation_str = " + ".join(eq_parts) if eq_parts else "y(x)"
+        fit_label = f"Fitted: y = {equation_str}"
+        
         # Raw vs fitted
         ax1.scatter(self.x_raw, self.y_raw, s=10, alpha=0.5, label='Raw data')
-        ax1.plot(smooth_result.x_smooth, smooth_result.y_smooth, 'r-', lw=2, label='Fitted shock')
+        ax1.plot(smooth_result.x_smooth, smooth_result.y_smooth, 'r-', lw=2, label=fit_label)
         ax1.axvline(smooth_result.x0, color='g', linestyle='--', alpha=0.5, label=f'Nose x₀={smooth_result.x0:.4f}')
         ax1.set_xlabel('x  (m)', fontweight='bold')
         ax1.set_ylabel('y  (m)', fontweight='bold')
         ax1.set_title('Shock Curve: Raw vs Fitted', fontweight='bold')
         ax1.grid(True, alpha=0.3)
-        ax1.legend()
+        ax1.legend(fontsize=9)
         
         # Residuals
-        y_fit_raw = self._evaluate_shock(self.x_raw, smooth_result.x0, smooth_result.a1, smooth_result.a2)
+        y_fit_raw = self._evaluate_shock(self.x_raw, smooth_result.x0, smooth_result.a0, smooth_result.a1, smooth_result.a2, smooth_result.a3, smooth_result.a4, smooth_result.a5, smooth_result.a6)
         residuals = self.y_raw - y_fit_raw
         ax2.scatter(self.x_raw, residuals, s=10, alpha=0.5)
         ax2.axhline(0, color='r', linestyle='--', lw=1)
