@@ -54,6 +54,52 @@ def _setup_logger(name: str, verbose: bool = False) -> logging.Logger:
 
 
 # ═════════════════════════════════════════════════════════════════════════════
+# FLOAT PARSING UTILITIES
+# ═════════════════════════════════════════════════════════════════════════════
+
+def _safe_float(token: str) -> float:
+    """
+    Parse float with automatic correction for malformed scientific notation.
+    
+    Handles cases where tecplot output produces malformed strings like:
+      '9.99154846-100' instead of '9.99154846e-100'
+    
+    Args:
+        token: String token to parse
+        
+    Returns:
+        float: Parsed value
+        
+    Raises:
+        ValueError: If token cannot be parsed as float
+    """
+    token = token.strip()
+    
+    # If token contains +/- but no 'e'/'E', it might be a missing exponent marker
+    # Check: must have +/- somewhere, no 'e' already, and exactly one '-' (or one '+')
+    if ('e' not in token.lower() and 
+        ('+' in token or '-' in token)):
+        
+        # Count - and + signs; first char can be negative
+        minus_count = token.count('-')
+        plus_count = token.count('+')
+        
+        # If only one minus and it's not at start, or one plus anywhere, 
+        # it's likely a missing exponent operator
+        if ((minus_count == 1 and token[0] != '-') or 
+            (minus_count == 1 and plus_count == 0 and token[0] == '-') or
+            (plus_count == 1)):
+            
+            # Find first +/- that's NOT at position 0
+            for i in range(1, len(token)):
+                if token[i] in '+-':
+                    token = token[:i] + 'e' + token[i:]
+                    break
+    
+    return float(token)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
 # HEADER PARSING
 # ═════════════════════════════════════════════════════════════════════════════
 
@@ -379,8 +425,8 @@ def parse_tecplot_data(
             )
             return None
         
-        # Parse all tokens
-        data_tokens = np.array([float(token) for token in ' '.join(data_lines).split()])
+        # Parse all tokens with robust handling of malformed scientific notation
+        data_tokens = np.array([_safe_float(token) for token in ' '.join(data_lines).split()])
         
         nodal_length = N * nodal_entries
         cellcentered_length = E * cellcentered_entries
@@ -1304,27 +1350,27 @@ class UnifiedTecplotReader:
     def _export_fvs_sheets(self, fvs: FVSContainer, writer) -> None:
         """Export fvs to 6+ sheets (nodal coords + cell centers + field variables)."""
         # Nodal coordinate sheets (2D tables)
-        pd.DataFrame(fvs.nodal.x).to_excel(writer, sheet_name='fvs_nodal_x', index=False)
-        self.logger.info("  ✓ Sheet: fvs_nodal_x")
+        pd.DataFrame(fvs.nodal.x).to_excel(writer, sheet_name='nodal_x', index=False)
+        self.logger.info("  ✓ Sheet: nodal_x")
         
-        pd.DataFrame(fvs.nodal.y).to_excel(writer, sheet_name='fvs_nodal_y', index=False)
-        self.logger.info("  ✓ Sheet: fvs_nodal_y")
+        pd.DataFrame(fvs.nodal.y).to_excel(writer, sheet_name='nodal_y', index=False)
+        self.logger.info("  ✓ Sheet: nodal_y")
         
-        pd.DataFrame(fvs.nodal.z).to_excel(writer, sheet_name='fvs_nodal_z', index=False)
-        self.logger.info("  ✓ Sheet: fvs_nodal_z")
+        pd.DataFrame(fvs.nodal.z).to_excel(writer, sheet_name='nodal_z', index=False)
+        self.logger.info("  ✓ Sheet: nodal_z")
         
         # Cell-center coordinate sheets (calculated)
-        pd.DataFrame(fvs.cell_centered.x).to_excel(writer, sheet_name='fvs_cell_x', index=False)
-        self.logger.info("  ✓ Sheet: fvs_cell_x")
+        pd.DataFrame(fvs.cell_centered.x).to_excel(writer, sheet_name='cell_x', index=False)
+        self.logger.info("  ✓ Sheet: cell_x")
         
-        pd.DataFrame(fvs.cell_centered.y).to_excel(writer, sheet_name='fvs_cell_y', index=False)
-        self.logger.info("  ✓ Sheet: fvs_cell_y")
+        pd.DataFrame(fvs.cell_centered.y).to_excel(writer, sheet_name='cell_y', index=False)
+        self.logger.info("  ✓ Sheet: cell_y")
         
-        pd.DataFrame(fvs.cell_centered.z).to_excel(writer, sheet_name='fvs_cell_z', index=False)
-        self.logger.info("  ✓ Sheet: fvs_cell_z")
+        pd.DataFrame(fvs.cell_centered.z).to_excel(writer, sheet_name='cell_z', index=False)
+        self.logger.info("  ✓ Sheet: cell_z")
         
         # Field variable sheets (one per variable)
         for varname, var_data in fvs.cell_centered.variables.items():
-            sheet_name = f"fvs_{varname}"[:31]  # Excel sheet name limit: 31 chars
+            sheet_name = f"{varname}"[:31]  # Excel sheet name limit: 31 chars
             pd.DataFrame(var_data).to_excel(writer, sheet_name=sheet_name, index=False)
             self.logger.info(f"  ✓ Sheet: {sheet_name}")

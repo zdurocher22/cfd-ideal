@@ -314,6 +314,9 @@ class CFDRunResults:
     # Line profiles
     line_profiles: LineProfileResults = field(default_factory=LineProfileResults)
     
+    # Trailing edge probes
+    trailing_edge_probes: Optional[Dict[str, Any]] = None
+    
     # Tecplot data (unified wvars + fvs container)
     tecplot_data: Optional[AllTecplotData] = None
     

@@ -14,6 +14,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 
 from constants import get_ylabel
+from unified_tecplot_reader import parse_tecplot_header, split_tecplot_file
 
 # Try to import PyTecplot, but don't fail if it's not available
 try:
@@ -23,6 +24,67 @@ try:
 except ImportError as e:
     TECPLOT_AVAILABLE = False
     TECPLOT_ERROR = str(e)
+
+
+# ═════════════════════════════════════════════════════════════════════════════
+# VARIABLE INDEX LOOKUP
+# ═════════════════════════════════════════════════════════════════════════════
+
+def get_variable_index(fvs_path: Path, var_name: str, default: Optional[int] = None) -> Optional[int]:
+    """
+    Dynamically determine variable index from tecplot header.
+    
+    Instead of hard-coding variable indices (which breaks for reacting flow),
+    this function parses the VARIABLES line from the fvs.dat header and
+    returns the 0-based index for the requested variable.
+    
+    Args:
+        fvs_path: Path to fvs.dat file
+        var_name: Variable name to find (e.g., 'Mach', 'rho', 'u', 'v', 'w')
+        default: Default index to return if variable not found (optional)
+    
+    Returns:
+        0-based variable index, or default if not found, or None if neither available
+        
+    Example:
+        mach_idx = get_variable_index(Path('fvs.dat'), 'Mach', default=10)
+        # Returns index of 'Mach' from header, falls back to 10 if not found
+    """
+    try:
+        fvs_path = Path(fvs_path)
+        if not fvs_path.exists():
+            print(f"WARNING: Could not find {fvs_path} to determine variable indices")
+            return default
+        
+        # Use existing unified_tecplot_reader functions
+        split_result = split_tecplot_file(fvs_path, logger=None)
+        if split_result is None:
+            print(f"WARNING: Could not parse {fvs_path} header")
+            return default
+        
+        header_lines, _, _ = split_result
+        header_meta = parse_tecplot_header(header_lines, logger=None)
+        
+        if header_meta is None:
+            print(f"WARNING: Could not extract variables from {fvs_path} header")
+            return default
+        
+        varnames = header_meta.get('varnames', [])
+        
+        # Search for variable (case-insensitive)
+        var_lower = var_name.lower()
+        for idx, name in enumerate(varnames):
+            if name.lower() == var_lower:
+                return idx
+        
+        # Variable not found
+        print(f"WARNING: Variable '{var_name}' not found in {fvs_path}. Available: {varnames}")
+        return default
+    
+    except Exception as e:
+        print(f"WARNING: Error determining variable index for '{var_name}': {e}")
+        return default
+
 
 
 def extract_leftmost_x(fvs_path: Path) -> float:
@@ -66,7 +128,34 @@ def extract_leftmost_x(fvs_path: Path) -> float:
     return float(min(values[:n_points]))
 
 def read_line_profile_data(line_path: Path) -> Dict[str, np.ndarray]:
-    """Read an exported Tecplot line file into a dict of variable arrays."""
+    """
+    Read an exported Tecplot line file into a dict of variable arrays.
+    
+    Expected format:
+    - VARIABLES = "x"
+    - "y"
+    - ... (one variable per line in quotes)
+    - ZONE
+    - DT=(...) [metadata line to skip]
+    - numeric data line 1 (values separated by spaces)
+    - numeric data line 2
+    - ...
+    
+    Only returns variables that are in the ALLOWED_VARIABLES list.
+    
+    Raises:
+        FileNotFoundError: If file doesn't exist
+        ValueError: If format is invalid or data doesn't match expected shape
+    """
+    # Hardcoded list of variables to include in the output
+    ALLOWED_VARIABLES = [
+        'x', 'y', 'z',
+        'rho',
+        'nse',
+        'u', 'v', 'w', 'vmag',
+        't', 'p', 'm'
+    ]
+    
     line_path = Path(line_path)
     if not line_path.exists():
         raise FileNotFoundError(f'{line_path} not found')
@@ -74,43 +163,87 @@ def read_line_profile_data(line_path: Path) -> Dict[str, np.ndarray]:
     with open(line_path, 'r', encoding='utf-8', errors='ignore') as handle:
         lines = [line.rstrip('\n') for line in handle.readlines()]
 
+    # Parse variable names from VARIABLES section
     variable_names: List[str] = []
-    in_variables = False
-    for line in lines:
+    zone_line_idx = None
+    
+    for idx, line in enumerate(lines):
         stripped = line.strip()
         if not stripped:
             continue
+        
+        # Extract variable names from VARIABLES section
         if stripped.upper().startswith('VARIABLES'):
-            in_variables = True
+            # May have one or more variables on this line
             variable_names.extend(re.findall(r'"([^"]+)"', line))
             continue
-        if in_variables and stripped.startswith('ZONE'):
+        
+        # Continue extracting variables until we hit ZONE
+        if stripped.startswith('ZONE'):
+            zone_line_idx = idx
             break
-        if in_variables:
-            variable_names.extend(re.findall(r'"([^"]+)"', line))
+        
+        # Extract variables from lines before ZONE
+        var_matches = re.findall(r'"([^"]+)"', line)
+        if var_matches:
+            variable_names.extend(var_matches)
 
     if not variable_names:
         raise ValueError(f'Could not parse variable names from {line_path}')
-
-    rows: List[List[float]] = []
-    for line in lines:
-        stripped = line.strip()
-        if not stripped:
+    
+    if zone_line_idx is None:
+        raise ValueError(f'Could not find ZONE section in {line_path}')
+    
+    n_vars = len(variable_names)
+    
+    # Parse data lines after ZONE (skip the DT= line)
+    data_rows: List[List[float]] = []
+    in_data_section = False
+    
+    for idx in range(zone_line_idx + 1, len(lines)):
+        line = lines[idx].strip()
+        
+        # Skip empty lines
+        if not line:
             continue
-        if stripped.startswith('VARIABLES') or stripped.startswith('ZONE') or stripped.startswith('DT='):
+        
+        # Skip DT= line
+        if line.startswith('DT='):
+            in_data_section = True
             continue
+        
+        # Skip other metadata lines
+        if any(line.startswith(prefix) for prefix in ['STRANDID', 'DATAPACKING', 'ZONETYPE', 'I=', 'J=', 'K=']):
+            continue
+        
+        # Parse numeric data
         numbers = re.findall(r'[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[Ee][-+]?\d+)?', line)
         if numbers:
-            rows.append([float(value) for value in numbers])
+            if len(numbers) != n_vars:
+                raise ValueError(
+                    f'Data line has {len(numbers)} values but expected {n_vars} variables. '
+                    f'Line content: {line[:100]}'
+                )
+            data_rows.append([float(v) for v in numbers])
 
-    if not rows:
+    if not data_rows:
         raise ValueError(f'No numeric data found in {line_path}')
-
-    data = np.asarray(rows, dtype=float)
-    if data.ndim == 1:
-        data = data.reshape(1, -1)
-
-    return {name: data[:, idx] for idx, name in enumerate(variable_names)}
+    
+    # Convert to numpy array
+    data = np.array(data_rows, dtype=float)
+    
+    if data.shape[1] != n_vars:
+        raise ValueError(
+            f'Data array has {data.shape[1]} columns but expected {n_vars} variables'
+        )
+    
+    # Return dict mapping variable names to columns, filtered to allowed variables
+    result = {}
+    for idx, name in enumerate(variable_names):
+        if name in ALLOWED_VARIABLES:
+            result[name] = data[:, idx]
+    
+    return result
 
 def generate_line_profile_figures(
     line_data: Dict[str, np.ndarray],
@@ -435,8 +568,9 @@ class TecplotBatchRunner:
                 f"EXTRACTFILENAME = '{line_output_path.as_posix()}'"
             )
             try:
-
-                tp.active_frame().plot().contour(0).variable_index = 3
+                # Dynamically determine rho index (was hard-coded to 3)
+                rho_idx = get_variable_index(self.fvs_path, 'rho', default=3)
+                tp.active_frame().plot().contour(0).variable_index = rho_idx
                 tp.active_frame().plot().fieldmaps(0).surfaces.surfaces_to_plot = SurfacesToPlot.ExposedCellFaces
                 tp.active_frame().plot().show_contour = True
 
@@ -458,6 +592,79 @@ class TecplotBatchRunner:
             'line_path': line_output_path,
             'data': line_data,
             'figures': figures,
+        }
+    
+    def extract_trailing_edge_probes(
+        self,
+        output_filename: str = 'trailing_edge_probes.dat',
+    ) -> Dict[str, Any]:
+        """
+        Extract trailing edge probe data at fixed locations.
+        
+        Extracts 8 probe points along the trailing edge of the vehicle using hardcoded coordinates.
+        Coordinates represent a line from the lower to upper surface at the trailing edge.
+        
+        Args:
+            output_filename: Output filename for probe data (relative to output_dir)
+        
+        Returns:
+            Dict with keys:
+                'file_path': Path to the extracted probe data file
+                'data': Dict[str, np.ndarray] with variable names mapped to data arrays
+        
+        Raises:
+            RuntimeError: If probe extraction fails
+        """
+        output_path = self.output_dir / output_filename
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        # Hardcoded trailing edge probe coordinates
+        # Line from lower surface (1.231, 0.3349) to upper surface (1.282, 0.4049) at z=0
+        xstart, ystart, zstart = 1.231, 0.3349, 0.0
+        xend, yend, zend = 1.282, 0.4049, 0.0
+        num_points = 8
+        
+        command = (
+            f"XSTART = {xstart} YSTART = {ystart} ZSTART = {zstart} "
+            f"XEND = {xend} YEND = {yend} ZEND = {zend} NUMPTS = {num_points} "
+            f'EXTRACTTHROUGHVOLUME = F EXTRACTTOFILE = T '
+            f"EXTRACTFILENAME = '{output_path.as_posix()}'"
+        )
+        
+        try:
+            # Dynamically determine rho index (was hard-coded to 3)
+            rho_idx = get_variable_index(self.fvs_path, 'rho', default=3)
+            # Setup visualization
+            tp.active_frame().plot().contour(0).variable_index = rho_idx
+            tp.active_frame().plot().fieldmaps(0).surfaces.surfaces_to_plot = SurfacesToPlot.ExposedCellFaces
+            tp.active_frame().plot().show_contour = True
+            
+            # Execute probe extraction
+            tp.macro.execute_extended_command(
+                command_processor_id='Extract Precise Line',
+                command=command,
+            )
+            
+        except Exception as exc:
+            raise RuntimeError(f'Unable to extract trailing edge probes: {exc}') from exc
+        
+        if not output_path.exists():
+            raise RuntimeError(f'Probe extraction failed: output file not created at {output_path}')
+        
+        # Parse extracted data
+        try:
+            probe_data = read_line_profile_data(output_path)
+        except Exception as e:
+            raise RuntimeError(f'Failed to parse probe data from {output_path}: {e}') from e
+        
+        if not probe_data:
+            raise RuntimeError(f'No data parsed from probe file {output_path}')
+        
+        print(f'Extracted {num_points} trailing edge probes: {output_filename}')
+        
+        return {
+            'file_path': output_path,
+            'data': probe_data,
         }
     
     def create_contour_plot(
@@ -590,10 +797,15 @@ class TecplotBatchRunner:
             plot.show_contour = True
             tp.active_frame().plot(PlotType.Cartesian3D).use_lighting_effect = False
             
+            # Dynamically determine velocity component indices (were hard-coded to 4, 5, 6)
+            u_idx = get_variable_index(self.fvs_path, 'u', default=4)
+            v_idx = get_variable_index(self.fvs_path, 'v', default=5)
+            w_idx = get_variable_index(self.fvs_path, 'w', default=6)
+            
             # Setup vector field for streamtraces
-            tp.active_frame().plot(PlotType.Cartesian3D).vector.u_variable_index = 4
-            tp.active_frame().plot(PlotType.Cartesian3D).vector.v_variable_index = 5
-            tp.active_frame().plot(PlotType.Cartesian3D).vector.w_variable_index = 6
+            tp.active_frame().plot(PlotType.Cartesian3D).vector.u_variable_index = u_idx
+            tp.active_frame().plot(PlotType.Cartesian3D).vector.v_variable_index = v_idx
+            tp.active_frame().plot(PlotType.Cartesian3D).vector.w_variable_index = w_idx
             
             # Configure streamtraces
             tp.active_frame().plot().streamtraces.timing.reset_delta()

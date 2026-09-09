@@ -57,5 +57,6 @@ report:
     - wall_variables
     - field_contours
     - line_profiles
+    - trailing_edge_probes
     - summary
   output_dir: "./processed_results/"

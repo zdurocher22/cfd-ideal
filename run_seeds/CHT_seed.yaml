@@ -1,6 +1,6 @@
 case:
   description: "RAM-C at M=23.9, 30km altitude"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\11sp\\double"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\5sp\\2"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -19,17 +19,17 @@ geometry:
   cone_angle_deg: 9.0
 
 grid_sizing:
-  shock_offset_out_x: 0.02
+  shock_offset_out_x: 0.015
   shock_x_y_scale: 4
   shock_offset_in_x_factor: 0.4
   shock_spacing_start: 0.0001
   nose_spacing_wall: 0.00025
   outer_dim: 20
-  inner_dim: 70
-  lengthwise_dim: 320
+  inner_dim: 65
+  lengthwise_dim: 260
   extrusion_angle_deg: 6.0
   first_cell_height_method: "user_given"
-  user_first_cell_height_m: 0.00005
+  user_first_cell_height_m: 0.0001
 physics:
   ivisc: 1                    # 0=inviscid, 1=viscous
   ivib: 3                     # 0=off
@@ -42,7 +42,7 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\conjugate_heat_transfer\\sandbox\\2_fixed_shock_location\\double"  # for shock shaping
+  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\11sp\\firstrun"  # for shock shaping
   
   important:
     nstop: 20000

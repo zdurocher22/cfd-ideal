@@ -376,6 +376,14 @@ def main():
                 except Exception as streamtrace_error:
                     print(f'  WARNING: streamtrace extraction failed: {streamtrace_error!r}')
 
+                print('  Extracting trailing edge probes...')
+                try:
+                    trailing_edge_result = runner.extract_trailing_edge_probes()
+                    results.trailing_edge_probes = trailing_edge_result
+                    print(f'  ✓ Trailing edge probes extracted and stored')
+                except Exception as probe_error:
+                    print(f'  WARNING: trailing edge probe extraction failed: {probe_error!r}')
+
                 if plots_config:
                     png_results = runner.generate_plots(plots_config)
                     
@@ -421,7 +429,7 @@ def main():
     print('Building Jupyter notebook...')
     try:
         sections = config.get('report', 'include_sections', default=[
-            'title', 'convergence', 'wall_variables', 'field_contours', 'summary'
+            'title', 'convergence', 'wall_variables', 'line_profiles', 'trailing_edge_probes', 'field_contours', 'summary'
         ])
         
         builder = NotebookBuilder(results)

@@ -117,7 +117,6 @@ class NotebookBuilder:
 ---
 ''')
     
-
     def add_input_file_section(self):
         """Add input file contents."""
         if not self.results.input_file_content:
@@ -219,6 +218,70 @@ class NotebookBuilder:
             if figure_path and Path(figure_path).exists():
                 self._add_image_file(Path(figure_path), f'{varname} along streamtraces')
 
+    def add_trailing_edge_probes_section(self):
+        """Add trailing edge probe data table."""
+        try:
+            if not self.results.trailing_edge_probes or not self.results.trailing_edge_probes.get('data'):
+                return
+            
+            self._add_markdown('## Trailing Edge Probes')
+            
+            probe_data = self.results.trailing_edge_probes['data']
+            
+            # Check if we have data
+            if not probe_data:
+                self._add_markdown('No trailing edge probe data available.')
+                return
+            
+            # Get all variable names and determine number of probes
+            var_names = sorted(probe_data.keys())
+            first_var_data = probe_data[var_names[0]] if var_names else None
+            n_probes = len(first_var_data) if first_var_data is not None else 0
+            
+            if n_probes == 0:
+                self._add_markdown('No probe data available.')
+                return
+            
+            # Build HTML table: probes as rows, variables as columns
+            # Header row with variable names
+            header_row = '<tr style="background-color:#f0f0f0;"><th style="border:1px solid #ddd; padding:2px 5px;">Probe #</th>'
+            for var_name in var_names:
+                header_row += f'<th style="border:1px solid #ddd; padding:2px 5px;">{var_name}</th>'
+            header_row += '</tr>'
+            
+            # Data rows
+            data_rows = []
+            for probe_idx in range(n_probes):
+                row = f'<tr><td style="border:1px solid #ddd; padding:2px 5px; text-align:center;">{probe_idx + 1}</td>'
+                for var_name in var_names:
+                    value = probe_data[var_name][probe_idx]
+                    value = float(value)  # Convert numpy scalar to Python float
+                    # Format based on variable type
+                    if var_name in ['x', 'y', 'z']:
+                        formatted = f'{value:.6f}'
+                    else:
+                        formatted = f'{value:.3e}'
+                    row += f'<td style="border:1px solid #ddd; padding:2px 5px; text-align:right;">{formatted}</td>'
+                row += '</tr>'
+                data_rows.append(row)
+            
+            # Assemble final HTML table
+            html_table = '<table style="font-size:11px; line-height:1.2; border-collapse:collapse; margin:5px 0;">'
+            html_table += header_row
+            html_table += ''.join(data_rows)
+            html_table += '</table>'
+            
+            self._add_markdown(html_table)
+            print(f'  -> Table complete: {n_probes} rows added')
+            
+            self._add_markdown('')  # Blank line for spacing
+        
+        except Exception as e:
+            print(f'ERROR in add_trailing_edge_probes_section: {e}')
+            import traceback
+            traceback.print_exc()
+            self._add_markdown(f'**Error generating trailing edge probe table:** {e}')
+
     def add_field_contours_section(self):
         """Add field contours: density full width, then 2x2 grid."""
         field = self.results.field_contours
@@ -293,14 +356,14 @@ All source files and processed data are available in the case directory.
         
         Args:
             sections: List of section names to include:
-                ['title', 'convergence', 'wall_variables', 'field_contours', 'summary']
+                ['title', 'convergence', 'wall_variables', 'line_profiles', 'trailing_edge_probes', 'field_contours', 'summary']
                 If None, includes all sections.
         
         Returns:
             nbformat Notebook object
         """
         if sections is None:
-            sections = ['title', 'input_file', 'convergence', 'wall_variables', 'field_contours', 'summary']
+            sections = ['title', 'input_file', 'convergence', 'wall_variables', 'line_profiles', 'trailing_edge_probes', 'field_contours', 'summary']
         
         section_methods = {
             'title': self.add_title_section,
@@ -309,6 +372,7 @@ All source files and processed data are available in the case directory.
             'convergence': self.add_convergence_section,
             'wall_variables': self.add_wall_variables_section,
             'line_profiles': self.add_line_profiles_section,
+            'trailing_edge_probes': self.add_trailing_edge_probes_section,
             'field_contours': self.add_field_contours_section,
             'summary': self.add_summary_section,
         }
@@ -335,7 +399,6 @@ All source files and processed data are available in the case directory.
             nbf.write(self.notebook, f)
         
         print(f'Report saved: {output_path}')
-
 
     def add_grid_generation_section(self):
         """Add grid generation details (seed values and quality metrics)."""
