@@ -237,7 +237,8 @@ class CaseBuilder:
             x_end=self.seed.geometry.total_length_m,
             z_tolerance=1e-10,
             x_clustering_power=2.0,
-            verbose=True
+            verbose=True,
+            prevent_negative_coefficients=self.seed.grid_sizing.prevent_negative_coefficients
         )
         
         # Extract raw

@@ -65,6 +65,7 @@ class GridSizingParameters:
     
     first_cell_height_method: str = "atay_yapici"
     user_first_cell_height_m: float = 0.001
+    prevent_negative_coefficients: bool = False
 
 
 @dataclass

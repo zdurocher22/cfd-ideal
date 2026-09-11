@@ -85,8 +85,6 @@ def get_variable_index(fvs_path: Path, var_name: str, default: Optional[int] = N
         print(f"WARNING: Error determining variable index for '{var_name}': {e}")
         return default
 
-
-
 def extract_leftmost_x(fvs_path: Path) -> float:
     """Infer the leftmost x-coordinate from the first variable block in a Tecplot solution file."""
     fvs_path = Path(fvs_path)

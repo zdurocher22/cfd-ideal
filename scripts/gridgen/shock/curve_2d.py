@@ -18,6 +18,7 @@ from typing import Tuple, Optional
 from dataclasses import dataclass
 import tecplot as tp
 from tecplot.constant import ReadDataOption
+from scipy.optimize import nnls
 
 
 @dataclass
@@ -79,7 +80,8 @@ class ShockCurve2DExtractor:
                 x_end: float,
                 z_tolerance: float = 1e-10,
                 x_clustering_power: float = 1.0,
-                verbose: bool = True):
+                verbose: bool = True,
+                prevent_negative_coefficients: bool = False):
         """
         Initialize extractor.
         
@@ -96,12 +98,17 @@ class ShockCurve2DExtractor:
             1.0 = uniform, 2.0 = quadratic (more clustering near nose)
         verbose : bool
             Print diagnostics
+        prevent_negative_coefficients : bool
+            If True, use nonnegative least squares (NNLS) fitting.
+            If False, use standard least squares fitting.
+            Default: False (standard least squares)
         """
         self.iso_file = Path(isosurface_file)
         self.x_end = x_end
         self.z_tol = z_tolerance
         self.x_power = x_clustering_power
         self.verbose = verbose
+        self.prevent_negative_coefficients = prevent_negative_coefficients
         
         self.x_raw: Optional[np.ndarray] = None
         self.y_raw: Optional[np.ndarray] = None
@@ -165,7 +172,8 @@ class ShockCurve2DExtractor:
     
     def _fit_shock_series(self, x: np.ndarray, y: np.ndarray) -> Tuple[float, float, float, float, float, float, float, float, float]:
         """
-        Fit shock equation using weighted least-squares: y = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(2/3) + a₄(x-x₀)^(3/4) + a₅(x-x₀)^(1/4) + a₆(x-x₀)^(1/5)
+        Fit shock equation using least-squares (or nonnegative least-squares if enabled):
+        y = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(2/3) + a₄(x-x₀)^(3/4) + a₅(x-x₀)^(1/4) + a₆(x-x₀)^(1/5)
         
         Weights increase toward the shock nose (blunt leading edge) to prioritize fit accuracy near x₀.
         
@@ -200,7 +208,7 @@ class ShockCurve2DExtractor:
         dx = x - x0
         
         if self.verbose:
-            print(f"\n--- Fitting Shock Series (Weighted) ---")
+            print(f"\n--- Fitting Shock Series ({'Nonnegative ' if self.prevent_negative_coefficients else 'Weighted '}Least Squares) ---")
             print(f"  Shock nose position x₀: {x0:.6f}")
         
         # Compute weights: higher weight near shock nose (smaller dx)
@@ -230,12 +238,31 @@ class ShockCurve2DExtractor:
             np.power(dx, 1/5)      # a₆ coefficient
         ])
         
-        # Apply weights to design matrix and response
-        A_weighted = A * np.sqrt(weights)[:, np.newaxis]
-        y_weighted = y * np.sqrt(weights)
+        # Choose fitting method based on prevent_negative_coefficients flag
+        if self.prevent_negative_coefficients:
+            # Nonnegative least squares (NNLS)
+            # Normalize by weights and solve NNLS
+            sqrt_weights = np.sqrt(weights)
+            A_weighted = A * sqrt_weights[:, np.newaxis]
+            y_weighted = y * sqrt_weights
+            
+            # NNLS solves: min ||A*x - b||² subject to x >= 0
+            coeff, residual = nnls(A_weighted, y_weighted)
+            
+            if self.verbose:
+                print(f"  Method: Nonnegative Least Squares (NNLS)")
+                print(f"  NNLS residual: {residual:.6e}")
+        else:
+            # Standard weighted least squares
+            A_weighted = A * np.sqrt(weights)[:, np.newaxis]
+            y_weighted = y * np.sqrt(weights)
+            
+            # Solve weighted least-squares: min ||A_weighted*coeff - y_weighted||²
+            coeff, residuals, rank, s = np.linalg.lstsq(A_weighted, y_weighted, rcond=None)
+            
+            if self.verbose:
+                print(f"  Method: Weighted Least Squares")
         
-        # Solve weighted least-squares: min ||A_weighted*coeff - y_weighted||²
-        coeff, residuals, rank, s = np.linalg.lstsq(A_weighted, y_weighted, rcond=None)
         a0, a1, a2, a3, a4, a5, a6 = coeff
         
         # Calculate RMS error (unweighted, for reference)
