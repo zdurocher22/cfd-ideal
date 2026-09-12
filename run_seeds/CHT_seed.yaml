@@ -1,15 +1,15 @@
 case:
   description: "RAM-C Trajectory Preparation"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\trajectory_baseline\\70km\\2"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\trajectory_baseline\\55km\\2"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
-  altitude_m: 70100
-  mach_number: 26.04
+  altitude_m: 54900
+  mach_number: 23.97
   atmosphere_model: "nrlmsise00"
-  temperature_k: 215.41
-  pressure_pa: 4.701490
-  velocity_ms: 7662
+  temperature_k: 252.82
+  pressure_pa: 47.266227
+  velocity_ms: 7640
   angle_of_attack_deg: 0.0
   angle_of_sideslip_deg: 0.0
 
@@ -22,15 +22,15 @@ grid_sizing:
   shock_offset_out_x: 0.015
   shock_x_y_scale: 4
   shock_offset_in_x_factor: 0.4
-  shock_spacing_start: 0.0005
+  shock_spacing_start: 0.0001
   nose_spacing_wall: 0.00025
   outer_dim: 15
   inner_dim: 45
-  lengthwise_dim: 120
+  lengthwise_dim: 200
   extrusion_angle_deg: 6.0
   first_cell_height_method: "user_given"
-  user_first_cell_height_m: 0.00001
-  prevent_negative_coefficients: false
+  user_first_cell_height_m: 0.000025
+
 physics:
   ivisc: 1                    # 0=inviscid, 1=viscous
   ivib: 3                     # 0=off
@@ -43,7 +43,7 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\trajectory_baseline\\70km\\0"  # for shock shaping
+  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\trajectory_baseline\\55km\\2"  # for shock shaping
   
   important:
     nstop: 20000
@@ -102,5 +102,5 @@ solver:
     zone_outflow: 5
     zone_symmetry: 6
     zone_walls: 7
-    inflow_vibrational_temperature_k: 215.41
-    wall_temperature_k: 350.00
+    inflow_vibrational_temperature_k: 252.82
+    wall_temperature_k: 2000

@@ -570,7 +570,7 @@ class PointwiseGridBuilder:
             inner.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
             inner.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=2)
 
-            inner.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=3)
+            inner.setEllipticSolverAttribute("EdgeSpacingCalculation", self.seed.grid_sizing.shock_spacing_start, edge=3)
             inner.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
             inner.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=3)
 
@@ -581,9 +581,31 @@ class PointwiseGridBuilder:
             solver.run(4*smoothing_iterations)
             self.pw.Display.resetView("-Z")
 
+        # this next bit gets the shock spacing to behave correctly
+        with self.pw.Application.begin("EllipticSolver", inner) as solver:
+            print("\n smoothing boundary layer domain \n")
+            inner.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=1)
+            inner.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
+            inner.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
+            
+            inner.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=2)
+            inner.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=2)
+            inner.setEllipticSolverAttribute("EdgeConstraint", "Orthogonal", edge=2)
+
+            inner.setEllipticSolverAttribute("EdgeSpacingCalculation", self.seed.grid_sizing.shock_spacing_start, edge=3)
+            inner.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=3)
+            inner.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=3)
+
+            inner.setEllipticSolverAttribute("EdgeSpacingCalculation", "Current", edge=4)
+            inner.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
+            inner.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=4)
+
+            solver.run(smoothing_iterations)
+            self.pw.Display.resetView("-Z")
+
         with self.pw.Application.begin("EllipticSolver", outer) as solver:
             print("\n smoothing intermediate domain \n")
-            outer.setEllipticSolverAttribute("EdgeSpacingCalculation", "Adjacent", edge=1)
+            outer.setEllipticSolverAttribute("EdgeSpacingCalculation", self.seed.grid_sizing.shock_spacing_start, edge=1)
             outer.setEllipticSolverAttribute("EdgeAngleCalculation", "Orthogonal", edge=1)
             outer.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=1)
             

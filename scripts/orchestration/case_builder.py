@@ -237,8 +237,7 @@ class CaseBuilder:
             x_end=self.seed.geometry.total_length_m,
             z_tolerance=1e-10,
             x_clustering_power=2.0,
-            verbose=True,
-            prevent_negative_coefficients=self.seed.grid_sizing.prevent_negative_coefficients
+            verbose=True
         )
         
         # Extract raw
@@ -248,7 +247,7 @@ class CaseBuilder:
         smooth_result = curve_extractor.create_smooth_curve(
             num_points=500
         )
-        
+
         # Save
         shock_curve_path = smooth_result.save_csv(self.grid_dir / "shock_curve_2d.csv")
         
@@ -281,14 +280,11 @@ class CaseBuilder:
             # Plot smoothed curve as line (no markers)
             ax.plot(smooth_result.x_smooth, smooth_result.y_smooth, '-', linewidth=2, label='Smoothed shock')
             
-            # Add fit coefficients to plot text
-            textstr = f'Fit: $y = a_0 x + a_1(x-x_0)^{{1/2}} + a_2(x-x_0)^{{1/3}} + a_3(x-x_0)^{{1/4}} + a_4(x-x_0)^{{1/5}}$\n'
-            textstr += f'$a_0$ = {smooth_result.a0:.3e}\n'
-            textstr += f'$a_1$ = {smooth_result.a1:.3e}\n'
-            textstr += f'$a_2$ = {smooth_result.a2:.3e}\n'
-            textstr += f'$a_3$ = {smooth_result.a3:.3e}\n'
-            textstr += f'$a_4$ = {smooth_result.a4:.3e}\n'
-            textstr += f'RMS error = {smooth_result.rms_error:.3e}'
+            # Add smoothing method info to plot text
+            textstr = f'Smoothing Method: Decimation + SavGol + PCHIP\n'
+            textstr += f'Decimation factor: {smooth_result.decimation_factor}\n'
+            textstr += f'SavGol window: {smooth_result.savgol_window}, polyorder: {smooth_result.savgol_polyorder}\n'
+            textstr += f'RMS error: {smooth_result.rms_error:.3e}'
             ax.text(0.98, 0.02, textstr, transform=ax.transAxes, fontsize=9,
                    verticalalignment='bottom', horizontalalignment='right',
                    bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))

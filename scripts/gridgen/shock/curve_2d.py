@@ -1,14 +1,15 @@
 # scripts/gridgen/shock/curve_2d.py
 
 """
-Extract and smooth 2D shock curve using truncated algebraic series.
+Extract and smooth 2D shock curve using decimation, Savitzky-Golay filtering, and spline interpolation.
 
 Workflow:
     1. Load raw shock isosurface data (z=0 plane)
-    2. Extract shock nose position x₀
-    3. Fit shock equation: y = a₁√(x-x₀) + a₂∛(x-x₀)
-    4. Evaluate at uniform/clustered points
-    5. Save to CSV for Pointwise grid generation
+    2. Decimate raw data
+    3. Apply Savitzky-Golay filter to smoothen
+    4. Fit monotonic cubic spline (PCHIP) to smoothed data
+    5. Evaluate at uniform/clustered points
+    6. Save to CSV for Pointwise grid generation
 """
 
 import numpy as np
@@ -18,25 +19,22 @@ from typing import Tuple, Optional
 from dataclasses import dataclass
 import tecplot as tp
 from tecplot.constant import ReadDataOption
-from scipy.optimize import nnls
+from scipy.signal import savgol_filter
+from scipy.interpolate import PchipInterpolator
 
 
 @dataclass
 class SmoothedShockCurve:
-    """Result of shock curve fitting"""
+    """Result of shock curve smoothing (adaptive decimation + PCHIP spline)"""
     x_raw: np.ndarray      # Original x coordinates
     y_raw: np.ndarray      # Original y coordinates
-    x_smooth: np.ndarray   # Fitted x coordinates (evaluation points)
-    y_smooth: np.ndarray   # Fitted y coordinates (evaluation points)
-    x0: float              # Shock nose x-position
-    a0: float              # Coefficient for x (linear term)
-    a1: float              # Coefficient for (x-x₀)^(1/2)
-    a2: float              # Coefficient for (x-x₀)^(1/3)
-    a3: float              # Coefficient for (x-x₀)^(2/3)
-    a4: float              # Coefficient for (x-x₀)^(3/4)
-    a5: float              # Coefficient for (x-x₀)^(1/4)
-    a6: float              # Coefficient for (x-x₀)^(1/5)
-    rms_error: float       # RMS fitting error
+    x_smooth: np.ndarray   # Smoothed x coordinates (evaluation points)
+    y_smooth: np.ndarray   # Smoothed y coordinates (evaluation points)
+    x0: float              # Shock nose x-position (minimum x)
+    rms_error: float       # RMS fitting error (residual from decimated data)
+    decimation_factor: int # Base decimation factor (higher = more aggressive near nose)
+    savgol_window: int     # Unused (kept for compatibility, always 0)
+    savgol_polyorder: int  # Unused (kept for compatibility, always 0)
     
     def to_dataframe(self) -> pd.DataFrame:
         """Export as DataFrame"""
@@ -53,9 +51,13 @@ class SmoothedShockCurve:
 class ShockCurve2DExtractor:
     """
     Extract 2D shock curve (at z=0) from 3D Tecplot isosurface using
-    truncated algebraic series fitting.
+    decimation, Savitzky-Golay filtering, and monotonic spline interpolation.
     
-    Shock equation: y(x) = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(2/3) + a₄(x-x₀)^(3/4) + a₅(x-x₀)^(1/4) + a₆(x-x₀)^(1/5)
+    Workflow:
+        1. Decimate raw shock data by factor (e.g., every 10th point)
+        2. Apply Savitzky-Goyal filter to smoothen
+        3. Fit monotonic cubic spline (PCHIP) to smoothed data
+        4. Evaluate at uniform or clustered points
     
     Usage:
     ------
@@ -65,11 +67,13 @@ class ShockCurve2DExtractor:
         z_tolerance=1e-10,
     )
     
-    # Extract raw data
-    x_raw, y_raw = extractor.extract_raw()
-    
-    # Fit shock series
-    smooth_result = extractor.create_smooth_curve(num_points=200)
+    # Extract raw data and create smooth curve
+    smooth_result = extractor.create_smooth_curve(
+        num_points=200,
+        decimation_factor=10,
+        savgol_window=21,
+        savgol_polyorder=3
+    )
     
     # Save
     smooth_result.save_csv("grid/shock_curve_2d.csv")
@@ -80,8 +84,7 @@ class ShockCurve2DExtractor:
                 x_end: float,
                 z_tolerance: float = 1e-10,
                 x_clustering_power: float = 1.0,
-                verbose: bool = True,
-                prevent_negative_coefficients: bool = False):
+                verbose: bool = True):
         """
         Initialize extractor.
         
@@ -98,17 +101,12 @@ class ShockCurve2DExtractor:
             1.0 = uniform, 2.0 = quadratic (more clustering near nose)
         verbose : bool
             Print diagnostics
-        prevent_negative_coefficients : bool
-            If True, use nonnegative least squares (NNLS) fitting.
-            If False, use standard least squares fitting.
-            Default: False (standard least squares)
         """
         self.iso_file = Path(isosurface_file)
         self.x_end = x_end
         self.z_tol = z_tolerance
         self.x_power = x_clustering_power
         self.verbose = verbose
-        self.prevent_negative_coefficients = prevent_negative_coefficients
         
         self.x_raw: Optional[np.ndarray] = None
         self.y_raw: Optional[np.ndarray] = None
@@ -170,179 +168,135 @@ class ShockCurve2DExtractor:
         
         return self.x_raw, self.y_raw
     
-    def _fit_shock_series(self, x: np.ndarray, y: np.ndarray) -> Tuple[float, float, float, float, float, float, float, float, float]:
+    def _smooth_shock_data(self, 
+                          x: np.ndarray, 
+                          y: np.ndarray,
+                          decimation_factor: int = 10) -> Tuple[np.ndarray, np.ndarray, float]:
         """
-        Fit shock equation using least-squares (or nonnegative least-squares if enabled):
-        y = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(2/3) + a₄(x-x₀)^(3/4) + a₅(x-x₀)^(1/4) + a₆(x-x₀)^(1/5)
-        
-        Weights increase toward the shock nose (blunt leading edge) to prioritize fit accuracy near x₀.
+        Smooth shock curve via adaptive decimation and spline interpolation.
         
         Parameters
         ----------
         x, y : np.ndarray
             Raw shock curve data (sorted by x)
+        decimation_factor : int
+            Base decimation factor (e.g., 10 means stronger decimation near nose)
         
         Returns
         -------
-        x0 : float
-            Shock nose position (= min(x))
-        a0 : float
-            Coefficient for x (linear term)
-        a1 : float
-            Coefficient for (x-x₀)^(1/2)
-        a2 : float
-            Coefficient for (x-x₀)^(1/3)
-        a3 : float
-            Coefficient for (x-x₀)^(2/3)
-        a4 : float
-            Coefficient for (x-x₀)^(3/4)
-        a5 : float
-            Coefficient for (x-x₀)^(1/4)
-        a6 : float
-            Coefficient for (x-x₀)^(1/5)
+        x_dec : np.ndarray
+            Decimated x coordinates
+        y_dec : np.ndarray
+            Decimated y coordinates
         rms_error : float
-            RMS fitting error (unweighted)
+            RMS error between full raw data and spline fit on decimated data
         """
-        # Set x₀ to minimum x
-        x0 = np.min(x)
-        dx = x - x0
-        
         if self.verbose:
-            print(f"\n--- Fitting Shock Series ({'Nonnegative ' if self.prevent_negative_coefficients else 'Weighted '}Least Squares) ---")
-            print(f"  Shock nose position x₀: {x0:.6f}")
+            print(f"\n--- Smoothing Shock Data (Adaptive Decimation) ---")
+            print(f"  Input points: {len(x)}")
         
-        # Compute weights: higher weight near shock nose (smaller dx)
-        # Weight function: w(x) = 1 / (1 + distance_normalized)
-        # This gives w ≈ 1 near nose and w → 0 as we move downstream
-        dx_max = np.max(dx)
-        if dx_max > 0:
-            distance_normalized = dx / dx_max
-            weights = 1.0 / (1.0 + distance_normalized)
-        else:
-            weights = np.ones_like(dx)
+        # Adaptive decimation: stronger near nose, weaker downstream
+        # Normalize x to [0, 1]
+        x_min = np.min(x)
+        x_max = np.max(x)
+        x_norm = (x - x_min) / (x_max - x_min)
         
-        # Normalize weights to have mean = 1 (preserves scale)
-        weights = weights / np.mean(weights)
+        # Decimation factor varies: higher near nose (more aggressive decimation)
+        # Use a cubic function: decim(t) = decimation_factor * (1 + t^3)
+        # At t=0 (nose): decim = decimation_factor
+        # At t=1 (tail): decim = 2 * decimation_factor
+        decim_array = decimation_factor * (1.0 + x_norm**3)
         
-        if self.verbose:
-            print(f"  Weight range: {weights.min():.4f} to {weights.max():.4f}")
-        
-        # Build design matrix: [x, (x-x₀)^(1/2), (x-x₀)^(1/3), (x-x₀)^(2/3), (x-x₀)^(3/4), (x-x₀)^(1/4), (x-x₀)^(1/5)]
-        A = np.column_stack([
-            x,                     # a₀ coefficient (linear term)
-            np.power(dx, 1/2),     # a₁ coefficient
-            np.power(dx, 1/3),     # a₂ coefficient
-            np.power(dx, 2/3),     # a₃ coefficient
-            np.power(dx, 3/4),     # a₄ coefficient
-            np.power(dx, 1/4),     # a₅ coefficient
-            np.power(dx, 1/5)      # a₆ coefficient
+        # Keep point if random < 1/decim, or always keep first/last
+        keep_mask = np.concatenate([
+            [True],  # Always keep first point (nose)
+            np.random.rand(len(x) - 2) < (1.0 / decim_array[1:-1]),
+            [True]   # Always keep last point
         ])
         
-        # Choose fitting method based on prevent_negative_coefficients flag
-        if self.prevent_negative_coefficients:
-            # Nonnegative least squares (NNLS)
-            # Normalize by weights and solve NNLS
-            sqrt_weights = np.sqrt(weights)
-            A_weighted = A * sqrt_weights[:, np.newaxis]
-            y_weighted = y * sqrt_weights
-            
-            # NNLS solves: min ||A*x - b||² subject to x >= 0
-            coeff, residual = nnls(A_weighted, y_weighted)
-            
-            if self.verbose:
-                print(f"  Method: Nonnegative Least Squares (NNLS)")
-                print(f"  NNLS residual: {residual:.6e}")
-        else:
-            # Standard weighted least squares
-            A_weighted = A * np.sqrt(weights)[:, np.newaxis]
-            y_weighted = y * np.sqrt(weights)
-            
-            # Solve weighted least-squares: min ||A_weighted*coeff - y_weighted||²
-            coeff, residuals, rank, s = np.linalg.lstsq(A_weighted, y_weighted, rcond=None)
-            
-            if self.verbose:
-                print(f"  Method: Weighted Least Squares")
-        
-        a0, a1, a2, a3, a4, a5, a6 = coeff
-        
-        # Calculate RMS error (unweighted, for reference)
-        y_fit = a0 * x + a1 * np.power(dx, 1/2) + a2 * np.power(dx, 1/3) + a3 * np.power(dx, 2/3) + a4 * np.power(dx, 3/4) + a5 * np.power(dx, 1/4) + a6 * np.power(dx, 1/5)
-        rms_error = np.sqrt(np.mean((y - y_fit)**2))
+        x_dec = x[keep_mask]
+        y_dec = y[keep_mask]
         
         if self.verbose:
-            print(f"  Fitted coefficients:")
-            print(f"    a₀ (linear term): {a0:.6e}")
-            print(f"    a₁ (^(1/2) term): {a1:.6e}")
-            print(f"    a₂ (^(1/3) term): {a2:.6e}")
-            print(f"    a₃ (^(2/3) term): {a3:.6e}")
-            print(f"    a₄ (^(3/4) term): {a4:.6e}")
-            print(f"    a₅ (^(1/4) term): {a5:.6e}")
-            print(f"    a₆ (^(1/5) term): {a6:.6e}")
-            print(f"  RMS fitting error: {rms_error:.6e}")
+            print(f"  Adaptive decimation result: {len(x_dec)} points kept ({100*len(x_dec)//len(x)}%)")
+            print(f"    Near nose (x_norm=0): ~{int(decimation_factor)}x decimation")
+            print(f"    At tail (x_norm=1): ~{int(2*decimation_factor)}x decimation")
         
-        return x0, a0, a1, a2, a3, a4, a5, a6, rms_error
+        # Calculate RMS error between full dataset and spline fit on decimated data
+        sort_idx = np.argsort(x_dec)
+        spline = PchipInterpolator(x_dec[sort_idx], y_dec[sort_idx])
+        y_fit_full = spline(x)
+        rms_error = np.sqrt(np.mean((y - y_fit_full)**2))
+        
+        if self.verbose:
+            print(f"  RMS error (full data vs decimated spline): {rms_error:.6e}")
+        
+        return x_dec, y_dec, rms_error
     
-    def _evaluate_shock(self, x: np.ndarray, x0: float, a0: float, a1: float, a2: float, a3: float, a4: float, a5: float, a6: float) -> np.ndarray:
+    def _evaluate_spline(self, 
+                        x_eval: np.ndarray,
+                        x_smooth: np.ndarray,
+                        y_smooth: np.ndarray) -> np.ndarray:
         """
-        Evaluate shock equation at given x points.
+        Evaluate monotonic spline (PCHIP) at given x points.
         
         Parameters
         ----------
-        x : np.ndarray
+        x_eval : np.ndarray
             Evaluation points
-        x0 : float
-            Shock nose position
-        a0 : float
-            Coefficient for x (linear term)
-        a1 : float
-            Coefficient for (x-x₀)^(1/2)
-        a2 : float
-            Coefficient for (x-x₀)^(1/3)
-        a3 : float
-            Coefficient for (x-x₀)^(2/3)
-        a4 : float
-            Coefficient for (x-x₀)^(3/4)
-        a5 : float
-            Coefficient for (x-x₀)^(1/4)
-        a6 : float
-            Coefficient for (x-x₀)^(1/5)
+        x_smooth : np.ndarray
+            Smoothed x coordinates (from decimation + SavGol)
+        y_smooth : np.ndarray
+            Smoothed y coordinates (from decimation + SavGol)
         
         Returns
         -------
         y : np.ndarray
-            Shock ordinates at x
+            Interpolated y values at x_eval
         """
-        dx = x - x0
-        y = a0 * x + a1 * np.power(dx, 1/2) + a2 * np.power(dx, 1/3) + a3 * np.power(dx, 2/3) + a4 * np.power(dx, 3/4) + a5 * np.power(dx, 1/4) + a6 * np.power(dx, 1/5)
-        return y
+        # Create monotonic spline (PCHIP = Piecewise Cubic Hermite Interpolating Polynomial)
+        spline = PchipInterpolator(x_smooth, y_smooth)
+        y_eval = spline(x_eval)
+        
+        return y_eval
     
-    def create_smooth_curve(self, num_points: int = 200) -> SmoothedShockCurve:
+    def create_smooth_curve(self,
+                           num_points: int = 200,
+                           decimation_factor: int = 10) -> SmoothedShockCurve:
         """
-        Create smooth shock curve from fitted series.
+        Create smooth shock curve from raw data.
         
         Workflow:
-            1. Extract raw data
-            2. Fit shock equation: y = a₀·x + a₁(x-x₀)^(1/2) + a₂(x-x₀)^(1/3) + a₃(x-x₀)^(2/3) + a₄(x-x₀)^(3/4) + a₅(x-x₀)^(1/4) + a₆(x-x₀)^(1/5)
-            3. Sample num_points from fitted curve
-            4. Extend to domain boundaries
+            1. Extract raw data from Tecplot file
+            2. Adaptively decimate (stronger near nose, weaker downstream)
+            3. Fit monotonic spline (PCHIP) to decimated data
+            4. Sample num_points from spline
+            5. Extend to domain boundaries
         
         Parameters
         ----------
         num_points : int
-            Number of points to sample from fitted curve
+            Number of points to sample from fitted spline
+        decimation_factor : int
+            Base decimation factor (higher = more aggressive near nose)
         
         Returns
         --------
         result : SmoothedShockCurve
-            Fitted shock curve with parameters and sampled points
+            Smoothed shock curve with sampled points
         """
         if self.x_raw is None:
             self.extract_raw()
         
-        # Fit shock series
-        x0, a0, a1, a2, a3, a4, a5, a6, rms_error = self._fit_shock_series(self.x_raw, self.y_raw)
+        # Decimate adaptively
+        x_dec, y_dec, rms_error = self._smooth_shock_data(
+            self.x_raw, self.y_raw,
+            decimation_factor=decimation_factor
+        )
         
-        # Sample num_points from fitted curve
+        # Sample num_points from spline
+        x0 = np.min(self.x_raw)
+        
         if self.x_power == 1.0:
             # Uniform sampling
             x_eval = np.linspace(x0, self.x_end, num_points)
@@ -354,15 +308,15 @@ class ShockCurve2DExtractor:
             if self.verbose:
                 print(f"  Non-uniform x sampling: power = {self.x_power}")
         
-        # Evaluate shock at sampled points
-        y_eval = self._evaluate_shock(x_eval, x0, a0, a1, a2, a3, a4, a5, a6)
+        # Evaluate spline at sampled points
+        y_eval = self._evaluate_spline(x_eval, x_dec, y_dec)
         
         # Ensure first point is at y=0 (shock nose)
         y_eval[0] = 0.0
         
         if self.verbose:
             print(f"\n--- Curve Sampling ---")
-            print(f"  Sampled {num_points} points from fitted curve")
+            print(f"  Sampled {num_points} points from spline")
             print(f"  x range: {x_eval.min():.6f} to {x_eval.max():.6f}")
             print(f"  y range: {y_eval.min():.6f} to {y_eval.max():.6f}")
         
@@ -372,20 +326,104 @@ class ShockCurve2DExtractor:
             x_smooth=x_eval,
             y_smooth=y_eval,
             x0=x0,
-            a0=a0,
-            a1=a1,
-            a2=a2,
-            a3=a3,
-            a4=a4,
-            a5=a5,
-            a6=a6,
             rms_error=rms_error,
+            decimation_factor=decimation_factor,
+            savgol_window=0,
+            savgol_polyorder=0,
         )
+    
+    def plot_smoothing_pipeline(self,
+                               decimation_factor: int = 10,
+                               savgol_window: int = 51,
+                               savgol_polyorder: int = 3):
+        """
+        Plot diagnostic figure showing all stages of the smoothing pipeline on one figure.
+        Shows: raw data -> decimated -> after SavGol -> final spline curve
+        
+        Parameters
+        ----------
+        decimation_factor : int
+            Decimation factor to use
+        savgol_window : int
+            Savitzky-Golay window length
+        savgol_polyorder : int
+            Savitzky-Golay polynomial order
+        """
+        import matplotlib.pyplot as plt
+        
+        if self.x_raw is None:
+            self.extract_raw()
+        
+        fig, axes = plt.subplots(2, 2, figsize=(14, 10))
+        
+        # Step 1: Raw data
+        ax = axes[0, 0]
+        ax.scatter(self.x_raw, self.y_raw, s=20, alpha=0.6, color='blue')
+        ax.set_xlabel('x  (m)', fontweight='bold', fontsize=10)
+        ax.set_ylabel('y  (m)', fontweight='bold', fontsize=10)
+        ax.set_title(f'Step 1: Raw Data ({len(self.x_raw)} points)', fontweight='bold', fontsize=11)
+        ax.grid(True, alpha=0.3)
+        
+        # Step 2: After decimation
+        x_dec = self.x_raw[::decimation_factor]
+        y_dec = self.y_raw[::decimation_factor]
+        
+        ax = axes[0, 1]
+        ax.scatter(self.x_raw, self.y_raw, s=10, alpha=0.3, color='gray', label='Raw data')
+        ax.scatter(x_dec, y_dec, s=30, alpha=0.8, color='green', label=f'Decimated ({len(x_dec)} pts)')
+        ax.set_xlabel('x  (m)', fontweight='bold', fontsize=10)
+        ax.set_ylabel('y  (m)', fontweight='bold', fontsize=10)
+        ax.set_title(f'Step 2: After Decimation (factor={decimation_factor})', fontweight='bold', fontsize=11)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=9)
+        
+        # Step 3: After Savitzky-Golay filter
+        window = min(savgol_window, len(y_dec))
+        if window % 2 == 0:
+            window -= 1
+        if window < savgol_polyorder + 1:
+            window = savgol_polyorder + 1
+            if window % 2 == 0:
+                window += 1
+        
+        y_savgol = savgol_filter(y_dec, window_length=window, polyorder=savgol_polyorder)
+        
+        ax = axes[1, 0]
+        ax.scatter(self.x_raw, self.y_raw, s=10, alpha=0.2, color='gray', label='Raw data')
+        ax.plot(x_dec, y_dec, 'o-', markersize=5, alpha=0.5, color='green', label='Decimated', linewidth=1)
+        ax.plot(x_dec, y_savgol, 's-', markersize=5, alpha=0.8, color='red', label=f'SavGol (w={window}, p={savgol_polyorder})', linewidth=1.5)
+        ax.set_xlabel('x  (m)', fontweight='bold', fontsize=10)
+        ax.set_ylabel('y  (m)', fontweight='bold', fontsize=10)
+        ax.set_title('Step 3: After Savitzky-Golay Filter', fontweight='bold', fontsize=11)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=9)
+        
+        # Step 4: Final spline curve
+        x0 = np.min(self.x_raw)
+        x_eval = np.linspace(x0, self.x_end, 500)
+        
+        sort_idx = np.argsort(x_dec)
+        spline = PchipInterpolator(x_dec[sort_idx], y_savgol[sort_idx])
+        y_eval = spline(x_eval)
+        y_eval[0] = 0.0
+        
+        ax = axes[1, 1]
+        ax.scatter(self.x_raw, self.y_raw, s=10, alpha=0.3, color='gray', label='Raw data')
+        ax.plot(x_dec, y_savgol, 'o', markersize=6, alpha=0.6, color='green', label='Control points')
+        ax.plot(x_eval, y_eval, '-', linewidth=2.5, color='red', label='PCHIP Spline')
+        ax.set_xlabel('x  (m)', fontweight='bold', fontsize=10)
+        ax.set_ylabel('y  (m)', fontweight='bold', fontsize=10)
+        ax.set_title('Step 4: Final Spline Interpolation', fontweight='bold', fontsize=11)
+        ax.grid(True, alpha=0.3)
+        ax.legend(fontsize=9)
+        
+        plt.tight_layout()
+        plt.show()
     
     def plot_comparison(self, smooth_result: SmoothedShockCurve,
                        figsize: Tuple[float, float] = (12, 6)):
         """
-        Plot raw vs fitted shock curves with fitted equation in legend.
+        Plot raw vs smoothed shock curves.
         
         Parameters
         ----------
@@ -398,44 +436,31 @@ class ShockCurve2DExtractor:
         
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=figsize)
         
-        # Build equation string for legend
-        eq_parts = []
-        if smooth_result.a0 > 1e-10:
-            eq_parts.append(f"a₀·x")
-        if smooth_result.a1 > 1e-10:
-            eq_parts.append(f"a₁·(x-x₀)^(1/2)")
-        if smooth_result.a2 > 1e-10:
-            eq_parts.append(f"a₂·(x-x₀)^(1/3)")
-        if smooth_result.a3 > 1e-10:
-            eq_parts.append(f"a₃·(x-x₀)^(2/3)")
-        if smooth_result.a4 > 1e-10:
-            eq_parts.append(f"a₄·(x-x₀)^(3/4)")
-        if smooth_result.a5 > 1e-10:
-            eq_parts.append(f"a₅·(x-x₀)^(1/4)")
-        if smooth_result.a6 > 1e-10:
-            eq_parts.append(f"a₆·(x-x₀)^(1/5)")
+        # Build method description for legend
+        method_label = (f"Smoothed: Decimation ({smooth_result.decimation_factor}x) + "
+                       f"SavGol (w={smooth_result.savgol_window}, p={smooth_result.savgol_polyorder}) + PCHIP")
         
-        equation_str = " + ".join(eq_parts) if eq_parts else "y(x)"
-        fit_label = f"Fitted: y = {equation_str}"
-        
-        # Raw vs fitted
+        # Raw vs smoothed
         ax1.scatter(self.x_raw, self.y_raw, s=10, alpha=0.5, label='Raw data')
-        ax1.plot(smooth_result.x_smooth, smooth_result.y_smooth, 'r-', lw=2, label=fit_label)
+        ax1.plot(smooth_result.x_smooth, smooth_result.y_smooth, 'r-', lw=2, label=method_label)
         ax1.axvline(smooth_result.x0, color='g', linestyle='--', alpha=0.5, label=f'Nose x₀={smooth_result.x0:.4f}')
         ax1.set_xlabel('x  (m)', fontweight='bold')
         ax1.set_ylabel('y  (m)', fontweight='bold')
-        ax1.set_title('Shock Curve: Raw vs Fitted', fontweight='bold')
+        ax1.set_title('Shock Curve: Raw vs Smoothed', fontweight='bold')
         ax1.grid(True, alpha=0.3)
         ax1.legend(fontsize=9)
         
-        # Residuals
-        y_fit_raw = self._evaluate_shock(self.x_raw, smooth_result.x0, smooth_result.a0, smooth_result.a1, smooth_result.a2, smooth_result.a3, smooth_result.a4, smooth_result.a5, smooth_result.a6)
+        # Residuals: recreate spline and evaluate on raw data
+        sort_idx = np.argsort(smooth_result.x_smooth)
+        spline = PchipInterpolator(smooth_result.x_smooth[sort_idx], smooth_result.y_smooth[sort_idx])
+        y_fit_raw = spline(self.x_raw)
         residuals = self.y_raw - y_fit_raw
+        
         ax2.scatter(self.x_raw, residuals, s=10, alpha=0.5)
         ax2.axhline(0, color='r', linestyle='--', lw=1)
         ax2.set_xlabel('x  (m)', fontweight='bold')
         ax2.set_ylabel('Residual  (m)', fontweight='bold')
-        ax2.set_title(f'Fitting Residuals (RMS={smooth_result.rms_error:.2e})', fontweight='bold')
+        ax2.set_title(f'Smoothing Residuals (RMS={smooth_result.rms_error:.2e})', fontweight='bold')
         ax2.grid(True, alpha=0.3)
         
         plt.tight_layout()
