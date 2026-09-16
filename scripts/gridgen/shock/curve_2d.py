@@ -171,16 +171,16 @@ class ShockCurve2DExtractor:
     def _smooth_shock_data(self, 
                           x: np.ndarray, 
                           y: np.ndarray,
-                          decimation_factor: int = 10) -> Tuple[np.ndarray, np.ndarray, float]:
+                          num_control_points: int = 20) -> Tuple[np.ndarray, np.ndarray, float]:
         """
-        Smooth shock curve via adaptive decimation and spline interpolation.
+        Smooth shock curve via uniform deterministic decimation and spline interpolation.
         
         Parameters
         ----------
         x, y : np.ndarray
             Raw shock curve data (sorted by x)
-        decimation_factor : int
-            Base decimation factor (e.g., 10 means stronger decimation near nose)
+        num_control_points : int
+            Fixed number of control points to keep (uniformly spaced in index space)
         
         Returns
         -------
@@ -192,35 +192,27 @@ class ShockCurve2DExtractor:
             RMS error between full raw data and spline fit on decimated data
         """
         if self.verbose:
-            print(f"\n--- Smoothing Shock Data (Adaptive Decimation) ---")
+            print(f"\n--- Smoothing Shock Data (Uniform Deterministic Decimation) ---")
             print(f"  Input points: {len(x)}")
         
-        # Adaptive decimation: stronger near nose, weaker downstream
-        # Normalize x to [0, 1]
-        x_min = np.min(x)
-        x_max = np.max(x)
-        x_norm = (x - x_min) / (x_max - x_min)
+        # Uniform deterministic decimation: select exactly num_control_points uniformly spaced
+        # Always include first point (nose) and last point (tail)
+        if num_control_points < 2:
+            num_control_points = 2
         
-        # Decimation factor varies: higher near nose (more aggressive decimation)
-        # Use a cubic function: decim(t) = decimation_factor * (1 + t^3)
-        # At t=0 (nose): decim = decimation_factor
-        # At t=1 (tail): decim = 2 * decimation_factor
-        decim_array = decimation_factor * (1.0 + x_norm**3)
+        # Generate uniformly spaced indices
+        keep_indices = np.linspace(0, len(x) - 1, num_control_points, dtype=int)
         
-        # Keep point if random < 1/decim, or always keep first/last
-        keep_mask = np.concatenate([
-            [True],  # Always keep first point (nose)
-            np.random.rand(len(x) - 2) < (1.0 / decim_array[1:-1]),
-            [True]   # Always keep last point
-        ])
+        keep_mask = np.zeros(len(x), dtype=bool)
+        keep_mask[keep_indices] = True
         
         x_dec = x[keep_mask]
         y_dec = y[keep_mask]
         
         if self.verbose:
-            print(f"  Adaptive decimation result: {len(x_dec)} points kept ({100*len(x_dec)//len(x)}%)")
-            print(f"    Near nose (x_norm=0): ~{int(decimation_factor)}x decimation")
-            print(f"    At tail (x_norm=1): ~{int(2*decimation_factor)}x decimation")
+            print(f"  Uniform decimation result: {len(x_dec)} points kept ({100*len(x_dec)//len(x)}%)")
+            print(f"  First point at nose (x={x_dec[0]:.6f}, y={y_dec[0]:.6f})")
+            print(f"  Last point at tail (x={x_dec[-1]:.6f}, y={y_dec[-1]:.6f})")
         
         # Calculate RMS error between full dataset and spline fit on decimated data
         sort_idx = np.argsort(x_dec)
@@ -262,13 +254,13 @@ class ShockCurve2DExtractor:
     
     def create_smooth_curve(self,
                            num_points: int = 200,
-                           decimation_factor: int = 10) -> SmoothedShockCurve:
+                           num_control_points: int = 20) -> SmoothedShockCurve:
         """
         Create smooth shock curve from raw data.
         
         Workflow:
             1. Extract raw data from Tecplot file
-            2. Adaptively decimate (stronger near nose, weaker downstream)
+            2. Uniformly decimate to fixed number of control points
             3. Fit monotonic spline (PCHIP) to decimated data
             4. Sample num_points from spline
             5. Extend to domain boundaries
@@ -276,9 +268,9 @@ class ShockCurve2DExtractor:
         Parameters
         ----------
         num_points : int
-            Number of points to sample from fitted spline
-        decimation_factor : int
-            Base decimation factor (higher = more aggressive near nose)
+            Number of points to sample from fitted spline (output resolution)
+        num_control_points : int
+            Fixed number of uniformly-spaced control points for spline fitting
         
         Returns
         --------
@@ -288,10 +280,10 @@ class ShockCurve2DExtractor:
         if self.x_raw is None:
             self.extract_raw()
         
-        # Decimate adaptively
+        # Decimate uniformly to fixed number of control points
         x_dec, y_dec, rms_error = self._smooth_shock_data(
             self.x_raw, self.y_raw,
-            decimation_factor=decimation_factor
+            num_control_points=num_control_points
         )
         
         # Sample num_points from spline
@@ -327,7 +319,7 @@ class ShockCurve2DExtractor:
             y_smooth=y_eval,
             x0=x0,
             rms_error=rms_error,
-            decimation_factor=decimation_factor,
+            decimation_factor=num_control_points,
             savgol_window=0,
             savgol_polyorder=0,
         )

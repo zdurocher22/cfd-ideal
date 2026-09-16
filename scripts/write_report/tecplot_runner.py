@@ -16,14 +16,51 @@ import matplotlib.pyplot as plt
 from constants import get_ylabel
 from unified_tecplot_reader import parse_tecplot_header, split_tecplot_file
 
-# Try to import PyTecplot, but don't fail if it's not available
-try:
-    import tecplot as tp
-    from tecplot.constant import *
-    TECPLOT_AVAILABLE = True
-except ImportError as e:
-    TECPLOT_AVAILABLE = False
-    TECPLOT_ERROR = str(e)
+# Initialize placeholders - will be set on first use
+TECPLOT_AVAILABLE = False
+TECPLOT_ERROR = "Not attempted"
+tp = None
+
+# Tecplot constants (will be populated on first use)
+ReadDataOption = None
+SurfacesToPlot = None
+PlotType = None
+
+def _try_import_tecplot():
+    """Lazy import of PyTecplot to avoid environment issues at module load time."""
+    global TECPLOT_AVAILABLE, TECPLOT_ERROR, tp
+    global ReadDataOption, SurfacesToPlot, PlotType
+    
+    if TECPLOT_AVAILABLE or tp is not None:
+        return  # Already imported
+    
+    try:
+        import tecplot as tp_module
+        from tecplot.constant import ReadDataOption as RDO
+        from tecplot.constant import SurfacesToPlot as STP
+        from tecplot.constant import PlotType as PT
+        
+        tp = tp_module
+        ReadDataOption = RDO
+        SurfacesToPlot = STP
+        PlotType = PT
+        TECPLOT_AVAILABLE = True
+        TECPLOT_ERROR = None
+    except FileNotFoundError as e:
+        # This typically happens when Tecplot tries to access missing .dotnet/tools path
+        import os
+        TECPLOT_AVAILABLE = False
+        path_info = "\nCurrent PATH entries:\n"
+        for i, p in enumerate(os.environ.get('PATH', '').split(os.pathsep)[:5], 1):
+            path_info += f"  {i}. {p}\n"
+        TECPLOT_ERROR = f"{e}\n{path_info}Remedy: Verify your Tecplot 360 installation and ensure all PATH environment variables point to valid directories."
+    except Exception as e:
+        TECPLOT_AVAILABLE = False
+        TECPLOT_ERROR = str(e)
+        import traceback
+        print(f"[DEBUG] Tecplot initialization error: {type(e).__name__}")
+        print(f"[DEBUG] Error message: {e}")
+        print(f"[DEBUG] Traceback:\n{traceback.format_exc()}")
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -498,10 +535,16 @@ class TecplotBatchRunner:
             fvs_path: Path to fvs.dat file
             output_dir: Directory to save PNG files
         """
+        _try_import_tecplot()
+        
         if not TECPLOT_AVAILABLE:
             raise RuntimeError(
-                f'PyTecplot not available: {TECPLOT_ERROR}\n'
-                f'Install Tecplot 360 and PyTecplot, then set LD_LIBRARY_PATH'
+                f'PyTecplot initialization failed: {TECPLOT_ERROR}\n'
+                f'Possible causes:\n'
+                f'  - Tecplot 360 not properly installed\n'
+                f'  - Missing PATH environment variables (e.g., .dotnet/tools)\n'
+                f'  - Python environment does not have write access to temporary directories\n'
+                f'Try: Reinstall Tecplot 360 and ensure all PATH environment variables are valid'
             )
         
         self.fvs_path = Path(fvs_path)
@@ -509,18 +552,23 @@ class TecplotBatchRunner:
         self.output_dir.mkdir(parents=True, exist_ok=True)
     
     def load_solution(self):
-        """Load solution file into Tecplot."""
+        """Load solution file into Tecplot via macro (works in batch mode)."""
         if not self.fvs_path.exists():
             raise FileNotFoundError(f'{self.fvs_path} not found')
         
         print(f'Loading: {self.fvs_path}')
         try:
-            tp.data.load_tecplot(
-                str(self.fvs_path),
-                read_data_option=ReadDataOption.Replace,
-                reset_style=True
-            )
+            # Use macro-based loading which works reliably in batch/report contexts
+            fvs_path_escaped = str(self.fvs_path).replace('\\', '\\\\')
+            macro_cmd = f'''$!ReadDataSet  '"{fvs_path_escaped}" '
+  ReadDataOption = New
+  ResetStyle = No
+  VarLoadMode = ByName
+  AssignStrandIDs = Yes'''
+            tp.macro.execute_command(macro_cmd)
         except Exception as e:
+            # The engine may fail to initialize even though import succeeded
+            # This is common in headless/batch environments
             raise RuntimeError(f'Failed to load Tecplot data: {e}')
 
     def extract_stagnation_line(

@@ -31,12 +31,10 @@ class ConfigLoader:
         },
         'report': {
             'include_sections': [
-                'grid_overview',
+                'title',
                 'convergence',
                 'wall_variables',
-                'line_profiles',
-                'field_contours',
-                'summary_stats',
+                'summary'
             ],
             'output_dir': './reports/',
         },

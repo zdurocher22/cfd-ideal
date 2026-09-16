@@ -1,6 +1,6 @@
 case:
   description: "RAM-C Trajectory Preparation"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\trajectory_baseline\\55km\\2"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\big_grid_trajectory\\small_grid_for_quick_testing"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -22,14 +22,14 @@ grid_sizing:
   shock_offset_out_x: 0.015
   shock_x_y_scale: 4
   shock_offset_in_x_factor: 0.4
-  shock_spacing_start: 0.0001
+  shock_spacing_start: 0.002
   nose_spacing_wall: 0.00025
-  outer_dim: 15
-  inner_dim: 45
-  lengthwise_dim: 200
+  outer_dim: 10
+  inner_dim: 30
+  lengthwise_dim: 80
   extrusion_angle_deg: 6.0
   first_cell_height_method: "user_given"
-  user_first_cell_height_m: 0.000025
+  user_first_cell_height_m: 0.00002
 
 physics:
   ivisc: 1                    # 0=inviscid, 1=viscous
@@ -43,7 +43,7 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\trajectory_baseline\\55km\\2"  # for shock shaping
+  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\reacting_flow\\trajectory_baseline\\85km\\2"  # for shock shaping
   
   important:
     nstop: 20000

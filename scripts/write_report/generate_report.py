@@ -348,79 +348,89 @@ def main():
         tecplot_data = None
     
     # ══════════════════════════════════════════════════════════════════════════
-    # STEP 4: Generate field contour plots
+    # STEP 4: Generate field contour plots (skip if not in notebook sections)
     # ══════════════════════════════════════════════════════════════════════════
     
-    print('Generating field contour plots...')
-    try:
-        fvs_path = config.resolve_file_path('fvs_path')
-        plots_config = config.get('plotting', 'contours', default=[])
-        
-        if fvs_path.exists():
-            try:
-                runner = TecplotBatchRunner(fvs_path, processed_dir)
-                runner.load_solution()
-
-                print('  Extracting streamtrace plots...')
-                try:
-                    streamtrace_path = runner.extract_streamtraces(
-                        var_index=9,
-                        output_filename='streamtraces.dat',
-                    )
-                    streamtrace_figures = runner.plot_extracted_streamtraces(
-                        streamtrace_file=streamtrace_path,
-                        variables=['y', 'p', 'rho', 't', 'vmag'],
-                    )
-                    results.line_profiles.line_path = streamtrace_path
-                    results.line_profiles.figures = streamtrace_figures
-                except Exception as streamtrace_error:
-                    print(f'  WARNING: streamtrace extraction failed: {streamtrace_error!r}')
-
-                print('  Extracting trailing edge probes...')
-                try:
-                    trailing_edge_result = runner.extract_trailing_edge_probes()
-                    results.trailing_edge_probes = trailing_edge_result
-                    print(f'  ✓ Trailing edge probes extracted and stored')
-                except Exception as probe_error:
-                    print(f'  WARNING: trailing edge probe extraction failed: {probe_error!r}')
-
-                if plots_config:
-                    png_results = runner.generate_plots(plots_config)
-                    
-                    # Extract field statistics from tecplot data if available
-                    field_stats = {}
-                    if tecplot_data and tecplot_data.fvs and tecplot_data.fvs.cell_centered:
-                        # Compute basic statistics for each cell-centered variable
-                        for varname, var_data in tecplot_data.fvs.cell_centered.variables.items():
-                            if var_data.size > 0:
-                                field_stats[varname] = {
-                                    'min': float(np.min(var_data)),
-                                    'max': float(np.max(var_data)),
-                                    'mean': float(np.mean(var_data)),
-                                    'std': float(np.std(var_data)),
-                                }
-                    
-                    # Create FieldContourPlot objects
-                    for config_item in plots_config:
-                        varname = config_item.get('label', config_item.get('filename', ''))
-                        image_path = png_results.get(varname)
-                        
-                        plot_obj = FieldContourPlot(
-                            variable=varname,
-                            variable_index=config_item.get('variable_index'),
-                            colormap=config_item.get('colormap', 'Modern'),
-                            image_path=image_path,
-                            statistics=field_stats.get(varname),
-                        )
-                        results.field_contours.plots.append(plot_obj)
+    # Check if any Tecplot-dependent sections are requested
+    tecplot_sections = {'line_profiles', 'trailing_edge_probes', 'field_contours'}
+    sections_to_build = config.get('report', 'include_sections', default=[
+        'title', 'convergence', 'wall_variables', 'summary'
+    ])
+    needs_tecplot = any(s in tecplot_sections for s in sections_to_build)
+    
+    if needs_tecplot:
+        print('Generating field contour plots...')
+        try:
+            fvs_path = config.resolve_file_path('fvs_path')
+            plots_config = config.get('plotting', 'contours', default=[])
             
-            except RuntimeError as e:
-                print(f'  WARNING: Tecplot not available: {e}')
-        else:
-            print(f'  WARNING: {fvs_path} not found. Skipping field plots and streamline extraction.')
-        
-    except Exception as e:
-        print(f'  WARNING: could not generate field plots: {e}')
+            if fvs_path.exists():
+                try:
+                    runner = TecplotBatchRunner(fvs_path, processed_dir)
+                    runner.load_solution()
+
+                    print('  Extracting streamtrace plots...')
+                    try:
+                        streamtrace_path = runner.extract_streamtraces(
+                            var_index=9,
+                            output_filename='streamtraces.dat',
+                        )
+                        streamtrace_figures = runner.plot_extracted_streamtraces(
+                            streamtrace_file=streamtrace_path,
+                            variables=['y', 'p', 'rho', 't', 'vmag'],
+                        )
+                        results.line_profiles.line_path = streamtrace_path
+                        results.line_profiles.figures = streamtrace_figures
+                    except Exception as streamtrace_error:
+                        print(f'  WARNING: streamtrace extraction failed: {streamtrace_error!r}')
+
+                    print('  Extracting trailing edge probes...')
+                    try:
+                        trailing_edge_result = runner.extract_trailing_edge_probes()
+                        results.trailing_edge_probes = trailing_edge_result
+                        print(f'  ✓ Trailing edge probes extracted and stored')
+                    except Exception as probe_error:
+                        print(f'  WARNING: trailing edge probe extraction failed: {probe_error!r}')
+
+                    if plots_config:
+                        png_results = runner.generate_plots(plots_config)
+                        
+                        # Extract field statistics from tecplot data if available
+                        field_stats = {}
+                        if tecplot_data and tecplot_data.fvs and tecplot_data.fvs.cell_centered:
+                            # Compute basic statistics for each cell-centered variable
+                            for varname, var_data in tecplot_data.fvs.cell_centered.variables.items():
+                                if var_data.size > 0:
+                                    field_stats[varname] = {
+                                        'min': float(np.min(var_data)),
+                                        'max': float(np.max(var_data)),
+                                        'mean': float(np.mean(var_data)),
+                                        'std': float(np.std(var_data)),
+                                    }
+                        
+                        # Create FieldContourPlot objects
+                        for config_item in plots_config:
+                            varname = config_item.get('label', config_item.get('filename', ''))
+                            image_path = png_results.get(varname)
+                            
+                            plot_obj = FieldContourPlot(
+                                variable=varname,
+                                variable_index=config_item.get('variable_index'),
+                                colormap=config_item.get('colormap', 'Modern'),
+                                image_path=image_path,
+                                statistics=field_stats.get(varname),
+                            )
+                            results.field_contours.plots.append(plot_obj)
+                
+                except RuntimeError as e:
+                    print(f'  WARNING: Tecplot not available: {e}')
+            else:
+                print(f'  WARNING: {fvs_path} not found. Skipping field plots and streamline extraction.')
+            
+        except Exception as e:
+            print(f'  WARNING: could not generate field plots: {e}')
+    else:
+        print('(Skipping Tecplot-dependent sections: not included in report configuration)')
     
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 5: Generate Jupyter notebook
@@ -429,7 +439,7 @@ def main():
     print('Building Jupyter notebook...')
     try:
         sections = config.get('report', 'include_sections', default=[
-            'title', 'convergence', 'wall_variables', 'line_profiles', 'trailing_edge_probes', 'field_contours', 'summary'
+            'title', 'convergence', 'wall_variables', 'summary'
         ])
         
         builder = NotebookBuilder(results)

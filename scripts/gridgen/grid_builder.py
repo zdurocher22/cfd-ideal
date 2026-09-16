@@ -578,7 +578,7 @@ class PointwiseGridBuilder:
             inner.setEllipticSolverAttribute("EdgeAngleCalculation", "Interpolate", edge=4)
             inner.setEllipticSolverAttribute("EdgeConstraint", "Fixed", edge=4)
 
-            solver.run(4*smoothing_iterations)
+            solver.run(10*smoothing_iterations)
             self.pw.Display.resetView("-Z")
 
         # this next bit gets the shock spacing to behave correctly

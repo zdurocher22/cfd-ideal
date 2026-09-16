@@ -25,6 +25,7 @@ rclone sync $REMOTE_PATH $LOCAL_ROOT `
   --include "*.inp" `
   --include "*.dat" `
   --include "slurm-*.out" `
+  --include "slices_solid.h5" `
   --exclude "*" `
   --progress
 
