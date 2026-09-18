@@ -35,8 +35,17 @@ from data_structures import CFDRunResults, FieldContourPlot, FieldContoursResult
 from notebook_builder import NotebookBuilder
 
 
+import tecplot as tp
+from tecplot.exception import *
+from tecplot.constant import *
+
+
 def main():
     """Main report generation workflow."""
+
+    print("running new layout\n\n")
+    tp.new_layout()
+    print("\n\nran new layout")
     
     # ══════════════════════════════════════════════════════════════════════════
     # STEP 1: Load configuration

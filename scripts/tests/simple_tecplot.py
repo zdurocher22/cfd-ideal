@@ -2,9 +2,8 @@ import tecplot as tp
 from tecplot.exception import *
 from tecplot.constant import *
 
-# Uncomment the following line to connect to a running instance of Tecplot 360:
-# tp.session.connect()
-
+tp.new_layout()
+print("ran new layout")
 tp.macro.execute_command("""$!ReadDataSet  '\"C:\\Users\\zduro\\cfd_locl\\cases\\manual_trajectory\\77km_coarse\\fvs.dat\" '
   ReadDataOption = New
   ResetStyle = No

@@ -30,6 +30,7 @@ rclone sync $LOCAL_ROOT $REMOTE_ROOT `
   --include "*.sh" `
   --include "*.scr" `
   --include "trajectory.dat" `
+  --include "slices_solid.h5" `
   --exclude "*" `
   -v `
   --progress

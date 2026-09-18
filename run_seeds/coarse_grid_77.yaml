@@ -43,7 +43,7 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\manual_trajectory\\85km"  # for shock shaping
+  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\manual_trajectory\\85km_coarse"  # for shock shaping
   
   important:
     nstop: 20000

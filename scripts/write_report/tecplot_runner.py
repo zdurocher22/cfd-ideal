@@ -5,10 +5,13 @@ Run Tecplot in batch mode to generate contour plot PNGs.
 
 Requires PyTecplot and a valid Tecplot license.
 """
-
+import tecplot
 from pathlib import Path
 from typing import List, Dict, Optional, Any
 import re
+import os
+import sys
+import traceback
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -16,51 +19,32 @@ import matplotlib.pyplot as plt
 from constants import get_ylabel
 from unified_tecplot_reader import parse_tecplot_header, split_tecplot_file
 
-# Initialize placeholders - will be set on first use
-TECPLOT_AVAILABLE = False
-TECPLOT_ERROR = "Not attempted"
-tp = None
+# Set environment variables BEFORE any tecplot import
+# This must happen at module load time before Tecplot engine initialization
+os.environ.setdefault('TECPLOT_BATCH_MODE', '1')
 
-# Tecplot constants (will be populated on first use)
+# Import Tecplot with error handling
+tp = None
 ReadDataOption = None
 SurfacesToPlot = None
 PlotType = None
+ColorMapDistribution = None
+Streamtrace = None
+ExportRegion = None
 
-def _try_import_tecplot():
-    """Lazy import of PyTecplot to avoid environment issues at module load time."""
-    global TECPLOT_AVAILABLE, TECPLOT_ERROR, tp
-    global ReadDataOption, SurfacesToPlot, PlotType
-    
-    if TECPLOT_AVAILABLE or tp is not None:
-        return  # Already imported
-    
-    try:
-        import tecplot as tp_module
-        from tecplot.constant import ReadDataOption as RDO
-        from tecplot.constant import SurfacesToPlot as STP
-        from tecplot.constant import PlotType as PT
-        
-        tp = tp_module
-        ReadDataOption = RDO
-        SurfacesToPlot = STP
-        PlotType = PT
-        TECPLOT_AVAILABLE = True
-        TECPLOT_ERROR = None
-    except FileNotFoundError as e:
-        # This typically happens when Tecplot tries to access missing .dotnet/tools path
-        import os
-        TECPLOT_AVAILABLE = False
-        path_info = "\nCurrent PATH entries:\n"
-        for i, p in enumerate(os.environ.get('PATH', '').split(os.pathsep)[:5], 1):
-            path_info += f"  {i}. {p}\n"
-        TECPLOT_ERROR = f"{e}\n{path_info}Remedy: Verify your Tecplot 360 installation and ensure all PATH environment variables point to valid directories."
-    except Exception as e:
-        TECPLOT_AVAILABLE = False
-        TECPLOT_ERROR = str(e)
-        import traceback
-        print(f"[DEBUG] Tecplot initialization error: {type(e).__name__}")
-        print(f"[DEBUG] Error message: {e}")
-        print(f"[DEBUG] Traceback:\n{traceback.format_exc()}")
+try:
+    import tecplot
+    from tecplot.constant import ReadDataOption
+    from tecplot.constant import SurfacesToPlot
+    from tecplot.constant import PlotType
+    from tecplot.constant import ColorMapDistribution
+    from tecplot.constant import Streamtrace
+    from tecplot.constant import ExportRegion
+    tp = tecplot
+except ImportError as e:
+    print(f"[WARNING] Tecplot not available: {e}")
+except Exception as e:
+    print(f"[WARNING] Tecplot initialization failed: {type(e).__name__}: {e}")
 
 
 # ═════════════════════════════════════════════════════════════════════════════
@@ -535,21 +519,19 @@ class TecplotBatchRunner:
             fvs_path: Path to fvs.dat file
             output_dir: Directory to save PNG files
         """
-        _try_import_tecplot()
-        
-        if not TECPLOT_AVAILABLE:
+        if tp is None:
             raise RuntimeError(
-                f'PyTecplot initialization failed: {TECPLOT_ERROR}\n'
-                f'Possible causes:\n'
-                f'  - Tecplot 360 not properly installed\n'
-                f'  - Missing PATH environment variables (e.g., .dotnet/tools)\n'
-                f'  - Python environment does not have write access to temporary directories\n'
-                f'Try: Reinstall Tecplot 360 and ensure all PATH environment variables are valid'
+                'PyTecplot is not available. Possible causes:\n'
+                '  - Tecplot 360 not properly installed\n'
+                '  - Missing PATH environment variables\n'
+                '  - Tecplot license not accessible\n'
+                'Install PyTecplot: pip install pytecplot'
             )
         
         self.fvs_path = Path(fvs_path)
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
+        print("initialized batch")
     
     def load_solution(self):
         """Load solution file into Tecplot via macro (works in batch mode)."""
@@ -558,18 +540,17 @@ class TecplotBatchRunner:
         
         print(f'Loading: {self.fvs_path}')
         try:
-            # Use macro-based loading which works reliably in batch/report contexts
-            fvs_path_escaped = str(self.fvs_path).replace('\\', '\\\\')
-            macro_cmd = f'''$!ReadDataSet  '"{fvs_path_escaped}" '
+            fvs_path_posix = self.fvs_path.as_posix()
+            macro_cmd = f'''$!ReadDataSet  '\"{fvs_path_posix}\" '
   ReadDataOption = New
   ResetStyle = No
   VarLoadMode = ByName
   AssignStrandIDs = Yes'''
+            
             tp.macro.execute_command(macro_cmd)
         except Exception as e:
-            # The engine may fail to initialize even though import succeeded
-            # This is common in headless/batch environments
-            raise RuntimeError(f'Failed to load Tecplot data: {e}')
+            print(f"[ERROR] Failed to load solution: {type(e).__name__}: {e}")
+            raise RuntimeError(f'Failed to load Tecplot data: {e}') from e
 
     def extract_stagnation_line(
         self,

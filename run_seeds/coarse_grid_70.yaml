@@ -29,7 +29,7 @@ grid_sizing:
   lengthwise_dim: 120
   extrusion_angle_deg: 6.0
   first_cell_height_method: "user_given"
-  user_first_cell_height_m: 0.00005
+  user_first_cell_height_m: 0.000025
 
 physics:
   ivisc: 1                    # 0=inviscid, 1=viscous
@@ -43,7 +43,7 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\manual_trajectory\\77km"  # for shock shaping
+  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\manual_trajectory\\77km_coarse"  # for shock shaping
   
   important:
     nstop: 20000
