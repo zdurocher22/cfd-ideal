@@ -25,13 +25,14 @@ Write-Host ""
 Write-Host "Syncing directory structure and matching files to remote..."
 
 rclone sync $LOCAL_ROOT $REMOTE_ROOT `
-  --include "*.cas" `
-  --include "*.inp" `
-  --include "*.sh" `
-  --include "*.scr" `
-  --include "trajectory.dat" `
-  --include "slices_solid.h5" `
-  --exclude "*" `
+  --filter "+ *.cas" `
+  --filter "+ *.inp" `
+  --filter "+ *.sh" `
+  --filter "+ *.scr" `
+  --filter "+ trajectory.dat" `
+  --filter "+ slices_solid.h5" `
+  --filter "+ slices_solid_twall*" `
+  --filter "- *" `
   -v `
   --progress
 

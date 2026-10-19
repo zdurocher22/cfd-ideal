@@ -16,14 +16,21 @@ import sys
 class CHT_2DPlotter:
     """Plot 2D temperature distributions from CHT slices_solid.h5"""
     
-    def __init__(self, filepath):
+    def __init__(self, filepath, max_snapshots=5):
         self.filepath = Path(filepath)
         if not self.filepath.exists():
             raise FileNotFoundError(f"File not found: {filepath}")
         
         self.file = h5py.File(filepath, 'r')
-        self.solution_keys = sorted([k for k in self.file.keys() 
-                                     if k.startswith('Solution_Data_')])
+        all_keys = sorted([k for k in self.file.keys() 
+                          if k.startswith('Solution_Data_')])
+        
+        # Limit to max_snapshots evenly distributed across the full range
+        if len(all_keys) > max_snapshots:
+            indices = np.linspace(0, len(all_keys) - 1, max_snapshots, dtype=int)
+            self.solution_keys = [all_keys[i] for i in indices]
+        else:
+            self.solution_keys = all_keys
     
     def extract_2d_data(self, snapshot_idx):
         """Extract x, y, temperature for a snapshot (flatten element-node structure)"""
@@ -73,15 +80,15 @@ class CHT_2DPlotter:
         fig, ax = plt.subplots(figsize=(12, 9))
         
         # Scatter plot with colormap
-        scatter = ax.scatter(coord1, coord2, c=temp, cmap='hot', s=30, alpha=0.8, edgecolors='none')
+        scatter = ax.scatter(coord1, coord2, c=temp, cmap='hot', s=100, alpha=0.8, edgecolors='none')
         
-        # Colorbar
+        # Colorbar (vertical)
         cbar = plt.colorbar(scatter, ax=ax, label='Temperature (K)', pad=0.02)
         cbar.set_label('Temperature (K)', fontsize=12, fontweight='bold')
         
         # Labels and title
-        ax.set_xlabel(f'{label1} coordinate', fontsize=12, fontweight='bold')
-        ax.set_ylabel(f'{label2} coordinate', fontsize=12, fontweight='bold')
+        ax.set_xlabel(f'{label1} coordinate [m]', fontsize=12, fontweight='bold')
+        ax.set_ylabel(f'{label2} coordinate [m]', fontsize=12, fontweight='bold')
         sol_key = self.solution_keys[snapshot_idx]
         ax.set_title(f'Solid Temperature Distribution - {sol_key}\n({projection.upper()} Plane)', 
                      fontsize=14, fontweight='bold')
@@ -138,11 +145,11 @@ class CHT_2DPlotter:
             elif projection == 'yz':
                 coord1, coord2, label1, label2 = y, z, 'Y', 'Z'
             
-            scatter = ax.scatter(coord1, coord2, c=temp, cmap='hot', s=20, alpha=0.8,
+            scatter = ax.scatter(coord1, coord2, c=temp, cmap='hot', s=50, alpha=0.8,
                                 edgecolors='none', vmin=v_min, vmax=v_max)
             
-            ax.set_xlabel(label1, fontsize=10)
-            ax.set_ylabel(label2, fontsize=10)
+            ax.set_xlabel(f'{label1} [m]', fontsize=10)
+            ax.set_ylabel(f'{label2} [m]', fontsize=10)
             sol_key = self.solution_keys[i]
             ax.set_title(f'{sol_key}\nT: {temp.min():.0f}—{temp.max():.0f} K', fontsize=11)
             ax.grid(True, alpha=0.2)
@@ -152,7 +159,7 @@ class CHT_2DPlotter:
         for i in range(n_snapshots, len(axes)):
             axes[i].axis('off')
         
-        # Global colorbar
+        # Global colorbar (vertical)
         sm = ScalarMappable(norm=Normalize(vmin=v_min, vmax=v_max), cmap='hot')
         cbar_ax = fig.add_axes([0.92, 0.15, 0.02, 0.7])
         cbar = fig.colorbar(sm, cax=cbar_ax)
@@ -196,10 +203,9 @@ class CHT_2DPlotter:
             elif proj == 'yz':
                 coord1, coord2, l1, l2 = y, z, 'Y', 'Z'
             
-            scatter = ax.scatter(coord1, coord2, c=temp, cmap='hot', s=30, alpha=0.8, edgecolors='none')
-            plt.colorbar(scatter, ax=ax, label='T (K)')
-            ax.set_xlabel(l1, fontsize=11)
-            ax.set_ylabel(l2, fontsize=11)
+            scatter = ax.scatter(coord1, coord2, c=temp, cmap='hot', s=80, alpha=0.8, edgecolors='none')
+            ax.set_xlabel(f'{l1} [m]', fontsize=11)
+            ax.set_ylabel(f'{l2} [m]', fontsize=11)
             ax.set_title(label, fontsize=12, fontweight='bold')
             ax.grid(True, alpha=0.2)
             ax.set_aspect('equal')
@@ -240,21 +246,30 @@ def main():
     """Command-line interface"""
     if len(sys.argv) < 2:
         print("Usage:")
-        print(f"  {sys.argv[0]} <slices_solid.h5> single [snapshot_idx] [projection]")
-        print(f"  {sys.argv[0]} <slices_solid.h5> grid [projection]")
-        print(f"  {sys.argv[0]} <slices_solid.h5> cross [snapshot_idx]")
+        print(f"  {sys.argv[0]} <slices_solid.h5> single [snapshot_idx] [projection] [--max-snapshots N]")
+        print(f"  {sys.argv[0]} <slices_solid.h5> grid [projection] [--max-snapshots N]")
+        print(f"  {sys.argv[0]} <slices_solid.h5> cross [snapshot_idx] [--max-snapshots N]")
         print()
         print("Examples:")
-        print(f"  {sys.argv[0]} slices_solid.h5 single 0 xy      # First snapshot, XY plane")
-        print(f"  {sys.argv[0]} slices_solid.h5 grid xy           # All snapshots, XY plane")
-        print(f"  {sys.argv[0]} slices_solid.h5 cross 3           # Snapshot 3, all projections")
+        print(f"  {sys.argv[0]} slices_solid.h5 single 0 xy --max-snapshots 5")
+        print(f"  {sys.argv[0]} slices_solid.h5 grid xy --max-snapshots 4")
+        print(f"  {sys.argv[0]} slices_solid.h5 cross 1 --max-snapshots 5")
+        print()
+        print("Default: max_snapshots=5")
         sys.exit(1)
     
     filepath = sys.argv[1]
     mode = sys.argv[2] if len(sys.argv) > 2 else 'grid'
     
+    # Parse max_snapshots from arguments
+    max_snapshots = 5
+    if '--max-snapshots' in sys.argv:
+        idx = sys.argv.index('--max-snapshots')
+        if idx + 1 < len(sys.argv):
+            max_snapshots = int(sys.argv[idx + 1])
+    
     try:
-        with CHT_2DPlotter(filepath) as plotter:
+        with CHT_2DPlotter(filepath, max_snapshots=max_snapshots) as plotter:
             
             if mode == 'single':
                 snapshot_idx = int(sys.argv[3]) if len(sys.argv) > 3 else 0

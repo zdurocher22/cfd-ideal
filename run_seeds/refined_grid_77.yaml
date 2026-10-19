@@ -1,6 +1,6 @@
 case:
   description: "RAM-C Trajectory Preparation"
-  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\manual_trajectory\\77km"
+  output_directory: "C:\\Users\\zduro\\cfd_locl\\cases\\fast_cht\\77km_chem_idmod1_refined_updated"
   tags: ["hypersonic", "blunt-cone", "ram-c"]
 
 freestream_conditions:
@@ -19,17 +19,17 @@ geometry:
   cone_angle_deg: 9.0
 
 grid_sizing:
-  shock_offset_out_x: 0.025
+  shock_offset_out_x: 0.015
   shock_x_y_scale: 4
   shock_offset_in_x_factor: 0.4
-  shock_spacing_start: 0.0002
+  shock_spacing_start: 0.0001
   nose_spacing_wall: 0.00025
-  outer_dim: 20
-  inner_dim: 50
-  lengthwise_dim: 120
+  outer_dim: 30
+  inner_dim: 100
+  lengthwise_dim: 240
   extrusion_angle_deg: 6.0
   first_cell_height_method: "user_given"
-  user_first_cell_height_m: 0.0001
+  user_first_cell_height_m: 0.00001
 
 physics:
   ivisc: 1                    # 0=inviscid, 1=viscous
@@ -43,16 +43,16 @@ boundary_layer: {}
 
 solver:
   gas_species: "Air"
-  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\manual_trajectory\\77km_coarse"  # for shock shaping
+  reference_case_path: "C:\\Users\\zduro\\cfd_locl\\cases\\fast_cht\\77km_chem_idmod1"  # for shock shaping
   
   important:
-    nstop: 50000
+    nstop: 100000
     impl: 1                   # DPLR
     ibase: 0                  # Steger-Warming
     idiss_g: -1                # Ducros switch is -1
     iorder: 2                 # 2nd order
     iuem: 3                   # MUSCL variant
-    kbl: 45                    # BL cells
+    kbl: 60                    # BL cells
     cfl_schedule:
       - [0, 0.01]
       - [50, 0.05]
